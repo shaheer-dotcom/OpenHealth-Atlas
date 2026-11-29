@@ -1,22 +1,24 @@
-# Kanooni Jawab
+# OpenHealth Atlas
 
-Multi-jurisdiction legal research chatbot. Ask questions about case law, legislation, or legal scenarios; answers are retrieved from your corpus, grounded in a selected jurisdiction, and returned with citations.
+Multi-country **public-health guidance** RAG chatbot. Ask questions scoped to **Pakistan**, **Canada**, or **WHO Global**; answers are retrieved from your guideline/factsheet corpus, grounded in that scope, and returned with citations (including PDF passage highlighting).
 
-## How the chatbot works
+> Not personal medical advice. Always verify sources and consult a qualified health professional for individual care decisions.
+
+## How it works
 
 ```text
-User question + jurisdiction
+User question + country/scope
         │
         ▼
    FastAPI (/api/chat/stream)
         │
         ▼
-   LegalRetriever pipeline
+   Retriever pipeline
         │
    ┌────┴────────────────────────────────────────┐
-   │ 1. Structured SQL? (MetadataDB / Postgres)  │── yes → formatted metadata answer
+   │ 1. Structured SQL? (MetadataDB / Postgres)  │── yes → metadata answer
    │ 2. Intent + query expansion (Gemini #1)     │
-   │ 3. Generic & non-grounded?                  │── yes → direct LLM answer (no search)
+   │ 3. Generic & non-grounded?                  │── yes → careful literacy answer
    │ 4. Hybrid search in Qdrant (dense + sparse) │
    │ 5. RRF fusion → MMR re-ranking              │
    │ 6. Self-RAG retry if evidence is weak       │
@@ -24,102 +26,83 @@ User question + jurisdiction
    └─────────────────────────────────────────────┘
         │
         ▼
-   SSE events → chat UI (thinking / tokens / sources)
+   SSE events → chat UI (thinking / tokens / sources / PDF highlights)
 ```
 
-### Request flow
+### Scopes & document types
 
-1. **UI** (`static/`) waits until `/health` reports the retriever is ready, then sends the question and jurisdiction to `POST /api/chat/stream`.
-2. **API** (`api.py`) normalizes the jurisdiction into a `JurisdictionContext` and streams Server-Sent Events (SSE) from the retriever.
-3. **Retriever** (`retriever.py`) runs the pipeline below and yields events: `thinking`, `token`, `done`, or `error`.
-
-### Pipeline stages
-
-| Stage | What happens |
+| Scope | Qdrant collection (default) |
 | --- | --- |
-| **Jurisdiction binding** | Every answer is scoped to one jurisdiction (Canada, Hong Kong, Pakistan, UK, US, Australia, India). Filters and prompts use that jurisdiction’s config from `jurisdiction_registry.py`. |
-| **Structured metadata path** | Queries that look like exact lookups (court, year, act number, etc.) hit PostgreSQL via `structured_query.py` instead of vector search. |
-| **Intent classification** | Gemini classifies the query (`case_law`, `legislation`, `hybrid`, `topic`, `scenario_analysis`, `generic`) and expands it into a small set of sub-queries (RAG-Fusion). |
-| **Direct LLM path** | Generic, non-document-grounded questions can skip corpus search and answer from general legal knowledge (no invented citations). |
-| **Hybrid retrieval** | Sub-queries are embedded with **BGE-M3** (dense + learned sparse) and searched in **Qdrant**. Cases and legislation share a collection and are filtered by payload fields such as `doc_type`. |
-| **Ranking** | Ranked lists are merged with **Reciprocal Rank Fusion (RRF)**, then diversified with **MMR**. |
-| **Self-RAG** | If retrieved evidence looks insufficient, the pipeline can re-query before answering. |
-| **Grounded generation** | Gemini streams an answer using retrieved chunks and intent-specific prompt rules (e.g. IRAC for scenarios, section citations for legislation). |
-| **Citations & PDFs** | The UI shows sources; document metadata and PDF links come from `/api/documents/{doc_id}` (local storage or S3). |
+| Pakistan | `pakistan` |
+| Canada | `canada` |
+| WHO Global | `who_global` |
 
-### Streaming UX
+Within each collection, documents are split by `doc_type`:
 
-The frontend consumes SSE:
+- **Guideline** — protocols / clinical or public-health guidelines  
+- **Factsheet** — advisories, schedules, public notices, short WHO/MoH fact sheets  
 
-- `thinking` — status text (“Analyzing your query…”, “searching Canada corpus…”)
-- `token` — answer text chunks as they are generated
-- `done` — final answer, intent, route, latency, and references
-- `error` — failure message
+### Pipeline notes
+
+- Country binding uses `jurisdiction_registry.py` (health vocab + agency hints).  
+- Intent routing maps guideline ↔ factsheet (hybrid when both are needed).  
+- Answers include a fixed non-diagnostic disclaimer.  
+- Citation chips open PDFs via `/api/documents/{id}/file` (S3 streamed server-side) with line-level highlights from the PDF.js text layer.
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
-| Web UI | Static HTML/CSS/JS |
+| Web UI | Static HTML/CSS/JS (Clinical Calm theme) |
 | API | FastAPI + Uvicorn |
 | Embeddings | BAAI/bge-m3 (dense + sparse) |
 | Vector DB | Qdrant |
-| Metadata DB | PostgreSQL (SQLAlchemy / SQLModel) |
+| Metadata DB | PostgreSQL |
 | LLM | Google Gemini |
 | Optional files | Local PDF dir or AWS S3 |
 
 ## Quick start
 
-### Prerequisites
-
-- Python 3.10+
-- Running **PostgreSQL** (metadata)
-- Running **Qdrant** with your jurisdiction collections
-- **Gemini** API key
-
-### Setup
-
 ```bash
 python -m venv .venv
 # Windows
 .venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
-
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your keys and URLs
-```
-
-Required env vars include `GEMINI_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, and `DATABASE_URL`. See `.env.example` for the full list.
-
-### Run
-
-```bash
+# Set GEMINI_API_KEY, QDRANT_*, DATABASE_URL, and (optional) AWS_* for PDFs
 uvicorn api:app --reload --port 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). The first boot loads the embedding model and connects to Qdrant/Postgres; the UI stays disabled until `/health` reports `ready: true`.
+Open [http://localhost:8000](http://localhost:8000). Wait until `/health` reports `ready: true`.
 
-### CLI (optional)
+### Ingest expectations
 
-You can also exercise the retriever from the command line via `retriever.py` (see its `main()` entrypoint).
+Rebuild collections with health PDFs and payloads such as:
+
+```json
+{
+  "jurisdiction": "Pakistan",
+  "doc_type": "Guideline",
+  "parent_id": 12,
+  "file_url": "https://...",
+  "highlights": [{"page": 3, "bbox": [x0, y0, x1, y1]}],
+  "text": "..."
+}
+```
+
+Use `Factsheet` for advisories. Collection names should match the three scopes above (override with `QDRANT_PAKISTAN_COLLECTION`, `QDRANT_CANADA_COLLECTION`, `QDRANT_WHO_GLOBAL_COLLECTION`).
 
 ## Project layout
 
 ```text
 api.py                   # FastAPI server, chat SSE, document & eval routes
-retriever.py             # End-to-end retrieval + answer pipeline
-structured_query.py      # PostgreSQL metadata / structured lookups
-jurisdiction_registry.py # Per-jurisdiction citation patterns & vocab
-middleware.py            # JurisdictionContext / access control helpers
-bge_m3_embeddings.py     # Dense + sparse embedding helpers
-config.py                # Settings from environment
-document_lookup.py       # Document metadata lookup
-models.py                # Data models
-static/                  # Chat UI
-evaluation/              # Golden-set eval harness + Gemini judge
-tests/                   # Unit tests
+retriever.py             # Retrieval + answer pipeline
+jurisdiction_registry.py # Pakistan / Canada / WHO Global configs
+structured_query.py      # PostgreSQL metadata lookups
+middleware.py            # Scope context helpers
+frontend/                # Chat UI (Clinical Calm)
+ingestion/               # Country ingest pipelines (guidelines + factsheets)
+evaluation/              # Golden-set eval harness + matrix report
 ```
 
 ## Main API endpoints
@@ -127,20 +110,13 @@ tests/                   # Unit tests
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Retriever readiness |
-| `GET` | `/api/jurisdictions` | Supported jurisdictions |
-| `POST` | `/api/chat/stream` | Chat (SSE) — body: `{ "query", "jurisdiction" }` |
+| `GET` | `/api/jurisdictions` | Supported scopes |
+| `POST` | `/api/chat/stream` | Chat (SSE) |
 | `GET` | `/api/documents/{doc_id}` | Document metadata |
-| `GET` | `/api/documents/{doc_id}/file` | PDF (local or S3 redirect) |
-| `POST` | `/api/admin/eval/run` | Start evaluation (`X-Admin-Token`) |
-| `GET` | `/api/admin/eval/status` | Eval progress |
-| `GET` | `/api/admin/eval/results` | Latest eval results |
-
-## Evaluation
-
-Golden questions live under `evaluation/golden/`. Admin endpoints run the harness in the background and score answers (faithfulness, relevancy, precision) when a judge model is configured. Set `ADMIN_API_TOKEN` in `.env` before calling admin routes.
+| `GET` | `/api/documents/{doc_id}/file` | PDF stream (local or S3) |
 
 ## Notes
 
-- Secrets stay in `.env` (gitignored). Commit only `.env.example`.
-- Answers are intended to be **jurisdiction-scoped** and **corpus-grounded** when retrieval runs; the generic path deliberately avoids fabricating case or statute citations.
-- Ingestion of new PDFs into Qdrant/Postgres is separate from this chat service; this repo focuses on retrieval and the web UI.
+- Secrets stay in `.env` (gitignored).  
+- Prefer official open sources (WHO, MoH, PHAC) when building the corpus.  
+- This product is for **guidance retrieval**, not diagnosis or treatment.

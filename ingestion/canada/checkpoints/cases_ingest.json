@@ -1,0 +1,26 @@
+{
+  "updated_at": "2026-07-01T11:56:08.806893+00:00",
+  "ingested": [
+    {
+      "file_name": "2026ONCA1.pdf",
+      "doc_id": "1",
+      "recorded_at": "2026-07-01T11:53:53.648050+00:00"
+    },
+    {
+      "file_name": "2026ONCA2.pdf",
+      "doc_id": "2",
+      "recorded_at": "2026-07-01T11:54:45.164075+00:00"
+    },
+    {
+      "file_name": "2026ONCA3.pdf",
+      "doc_id": "3",
+      "recorded_at": "2026-07-01T11:55:25.753218+00:00"
+    },
+    {
+      "file_name": "2026ONCA4.pdf",
+      "doc_id": "4",
+      "recorded_at": "2026-07-01T11:56:08.806893+00:00"
+    }
+  ],
+  "skipped": []
+}

@@ -67,12 +67,12 @@
 
   // ── Theme toggle ────────────────────────────────────────────────────
   function getTheme() {
-    return document.documentElement.getAttribute("data-theme") || "dark";
+    return document.documentElement.getAttribute("data-theme") || "light";
   }
 
   function setTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("kanooni-jawab-theme", theme);
+    localStorage.setItem("openhealth-atlas-theme", theme);
   }
 
   function initTheme() {
@@ -276,7 +276,7 @@
       }
     } catch (err) {
       thinkingEl.remove();
-      appendErrorMessage(err.message || "Failed to connect to Kanooni Jawab.");
+      appendErrorMessage(err.message || "Failed to connect to OpenHealth Atlas.");
     } finally {
       isStreaming = false;
       queryInput.disabled = false;
@@ -373,7 +373,188 @@
     return byPage;
   }
 
-  function addHighlightBoxes(layer, pageHighlights, viewport, markScrollTarget) {
+  function normalizePdfText(str) {
+    return String(str || "")
+      .replace(/[\u00ad\u200b-\u200d\ufeff]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  /** PDF.js text item → viewport CSS box (matches PDF.js text-layer sizing). */
+  function textItemViewportRect(item, viewport) {
+    if (!item || !item.transform || !window.pdfjsLib) return null;
+    const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+    const fontHeight = Math.hypot(tx[2], tx[3]) || 10;
+    // item.width is already in PDF user space — only multiply by viewport.scale.
+    // Using hypot(tx[0], tx[1]) double-scales and makes lines overflow the page.
+    const width = Math.max((item.width || 0) * viewport.scale, fontHeight * 0.25);
+    const height = fontHeight * 1.15;
+    return {
+      left: tx[4],
+      top: tx[5] - fontHeight,
+      width,
+      height,
+      midY: tx[5] - fontHeight / 2,
+    };
+  }
+
+  /** Keep highlight boxes inside the rendered page canvas. */
+  function clampRectToViewport(rect, viewport) {
+    const maxW = viewport.width;
+    const maxH = viewport.height;
+    const left = Math.min(Math.max(0, rect.left), maxW);
+    const top = Math.min(Math.max(0, rect.top), maxH);
+    const right = Math.min(Math.max(left, rect.left + rect.width), maxW);
+    const bottom = Math.min(Math.max(top, rect.top + rect.height), maxH);
+    return {
+      left,
+      top,
+      width: Math.max(0, right - left),
+      height: Math.max(0, bottom - top),
+      midY: rect.midY,
+    };
+  }
+
+  function pdfPointInBBox(x, y, bbox, pad) {
+    const x0 = Math.min(bbox[0], bbox[2]) - pad;
+    const y0 = Math.min(bbox[1], bbox[3]) - pad;
+    const x1 = Math.max(bbox[0], bbox[2]) + pad;
+    const y1 = Math.max(bbox[1], bbox[3]) + pad;
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  }
+
+  /** Merge word/glyph boxes that share a baseline into one line rect. */
+  function mergeRectsIntoLines(rects, yTolerance, viewport) {
+    if (!rects.length) return [];
+    const sorted = rects.slice().sort((a, b) => a.midY - b.midY || a.left - b.left);
+    const lines = [];
+    let current = null;
+    for (const r of sorted) {
+      if (!current || Math.abs(r.midY - current.midY) > yTolerance) {
+        current = {
+          left: r.left,
+          top: r.top,
+          right: r.left + r.width,
+          bottom: r.top + r.height,
+          midY: r.midY,
+        };
+        lines.push(current);
+        continue;
+      }
+      current.left = Math.min(current.left, r.left);
+      current.top = Math.min(current.top, r.top);
+      current.right = Math.max(current.right, r.left + r.width);
+      current.bottom = Math.max(current.bottom, r.top + r.height);
+      current.midY = (current.midY + r.midY) / 2;
+    }
+    return lines
+      .map((l) =>
+        clampRectToViewport(
+          {
+            left: l.left,
+            top: l.top,
+            width: Math.max(0, l.right - l.left),
+            height: Math.max(0, l.bottom - l.top),
+            midY: l.midY,
+          },
+          viewport
+        )
+      )
+      .filter((r) => r.width > 1 && r.height > 1);
+  }
+
+  function collectItemsInBBoxes(items, bboxes, viewport) {
+    const rects = [];
+    for (const item of items) {
+      if (!item || !item.str || !String(item.str).trim()) continue;
+      const x = item.transform[4];
+      const y = item.transform[5];
+      const inside = bboxes.some((bbox) => pdfPointInBBox(x, y, bbox, 3));
+      if (!inside) continue;
+      const rect = textItemViewportRect(item, viewport);
+      if (rect) rects.push(rect);
+    }
+    return rects;
+  }
+
+  /**
+   * Find a contiguous run of text items whose joined text best matches snippet.
+   * Returns viewport rects for those items (then merged into lines).
+   */
+  function collectItemsMatchingSnippet(items, snippet, viewport) {
+    const needle = normalizePdfText(snippet);
+    if (!needle || needle.length < 12) return [];
+
+    const usable = items.filter((it) => it && it.str != null);
+    if (!usable.length) return [];
+
+    const norms = usable.map((it) => normalizePdfText(it.str));
+    // Build concatenated haystack with index map from char → item index
+    let haystack = "";
+    const charToItem = [];
+    for (let i = 0; i < usable.length; i += 1) {
+      const part = norms[i];
+      if (!part) continue;
+      if (haystack && !haystack.endsWith(" ") && !part.startsWith(" ")) {
+        haystack += " ";
+        charToItem.push(i);
+      }
+      for (let c = 0; c < part.length; c += 1) {
+        haystack += part[c];
+        charToItem.push(i);
+      }
+    }
+
+    // Prefer a substantial prefix of the snippet (chunk text can be long).
+    const probes = [];
+    const maxProbe = Math.min(needle.length, 280);
+    for (const len of [maxProbe, 160, 100, 60]) {
+      if (len >= 12 && len <= needle.length) probes.push(needle.slice(0, len));
+    }
+    let start = -1;
+    let end = -1;
+    for (const probe of probes) {
+      start = haystack.indexOf(probe);
+      if (start >= 0) {
+        end = start + probe.length - 1;
+        break;
+      }
+    }
+    if (start < 0) return [];
+
+    const itemIndexes = new Set();
+    for (let c = start; c <= end && c < charToItem.length; c += 1) {
+      itemIndexes.add(charToItem[c]);
+    }
+    const rects = [];
+    for (const idx of itemIndexes) {
+      const rect = textItemViewportRect(usable[idx], viewport);
+      if (rect) rects.push(rect);
+    }
+    return rects;
+  }
+
+  function drawHighlightRects(layer, lineRects, markScrollTarget) {
+    let firstTarget = null;
+    for (const r of lineRects) {
+      if (!r.width || !r.height) continue;
+      const div = document.createElement("div");
+      div.className = "pdf-highlight pdf-highlight--line";
+      div.style.left = `${r.left}px`;
+      div.style.top = `${r.top}px`;
+      div.style.width = `${r.width}px`;
+      div.style.height = `${r.height}px`;
+      layer.appendChild(div);
+      if (markScrollTarget && !firstTarget) {
+        div.classList.add("pdf-highlight--target");
+        firstTarget = div;
+      }
+    }
+    return firstTarget;
+  }
+
+  function addUnionBBoxFallback(layer, pageHighlights, viewport, markScrollTarget) {
     let firstTarget = null;
     for (const h of pageHighlights) {
       const bbox = h.bbox;
@@ -383,7 +564,6 @@
       const top = Math.min(rect[1], rect[3]);
       const width = Math.abs(rect[2] - rect[0]);
       const height = Math.abs(rect[3] - rect[1]);
-
       const div = document.createElement("div");
       div.className = "pdf-highlight";
       div.style.left = `${left}px`;
@@ -391,7 +571,6 @@
       div.style.width = `${width}px`;
       div.style.height = `${height}px`;
       layer.appendChild(div);
-
       if (markScrollTarget && !firstTarget) {
         div.classList.add("pdf-highlight--target");
         firstTarget = div;
@@ -400,12 +579,71 @@
     return firstTarget;
   }
 
+  /**
+   * Prefer PDF.js text-layer line rects (inside citation bboxes and/or matching
+   * chunk text). Fall back to the ingest union bbox if matching finds nothing.
+   */
+  async function addHighlightBoxes(layer, page, pageHighlights, viewport, snippet, markScrollTarget) {
+    const bboxes = pageHighlights
+      .map((h) => h.bbox)
+      .filter((b) => Array.isArray(b) && b.length >= 4);
+
+    let lineRects = [];
+    try {
+      const textContent = await page.getTextContent({
+        normalizeWhitespace: true,
+        disableCombineTextItems: false,
+      });
+      const items = textContent.items || [];
+
+      let rects = bboxes.length
+        ? collectItemsInBBoxes(items, bboxes, viewport)
+        : [];
+
+      // If bbox region is empty/sparse, try matching the cited chunk text.
+      if (rects.length < 2 && snippet) {
+        const matched = collectItemsMatchingSnippet(items, snippet, viewport);
+        if (matched.length > rects.length) rects = matched;
+      }
+
+      lineRects = mergeRectsIntoLines(
+        rects,
+        Math.max(3, viewport.scale * 2.5),
+        viewport
+      );
+    } catch (err) {
+      console.warn("PDF text-layer highlight failed:", err);
+    }
+
+    if (lineRects.length > 0) {
+      return {
+        target: drawHighlightRects(layer, lineRects, markScrollTarget),
+        count: lineRects.length,
+      };
+    }
+
+    return {
+      target: addUnionBBoxFallback(layer, pageHighlights, viewport, markScrollTarget),
+      count: pageHighlights.length,
+    };
+  }
+
+  function resolvePdfUrl(ref) {
+    // Always prefer same-origin API so the server can stream private S3 objects.
+    if (ref.parent_id) {
+      return `/api/documents/${encodeURIComponent(ref.parent_id)}/file`;
+    }
+    return ref.file_url || null;
+  }
+
   async function openPdfViewer(ref) {
-    if (!ref || !ref.file_url || !window.pdfjsLib || !pdfPages) return;
+    const pdfUrl = resolvePdfUrl(ref);
+    if (!ref || !pdfUrl || !window.pdfjsLib || !pdfPages) return;
 
     const token = ++pdfRenderToken;
     const highlights = Array.isArray(ref.highlights) ? ref.highlights : [];
     const highlightsByPage = groupHighlightsByPage(highlights);
+    const snippet = ref.text || "";
     const targetPage = Number(
       ref.page || (highlights[0] && highlights[0].page)
     ) || 1;
@@ -418,7 +656,10 @@
     if (pdfViewerBody) pdfViewerBody.scrollTop = 0;
 
     try {
-      const pdf = await pdfjsLib.getDocument(ref.file_url).promise;
+      const pdf = await pdfjsLib.getDocument({
+        url: pdfUrl,
+        withCredentials: false,
+      }).promise;
       if (token !== pdfRenderToken) return;
 
       const containerWidth = Math.max(
@@ -468,16 +709,20 @@
         }).promise;
 
         const pageHighlights = highlightsByPage.get(pageNum) || [];
-        renderedHighlights += pageHighlights.length;
-        const target = addHighlightBoxes(
-          layer,
-          pageHighlights,
-          viewport,
-          pageNum === firstHighlightPage && !scrollMarked
-        );
-        if (target) {
-          scrollTarget = target;
-          scrollMarked = true;
+        if (pageHighlights.length || (snippet && pageNum === targetPage)) {
+          const result = await addHighlightBoxes(
+            layer,
+            page,
+            pageHighlights,
+            viewport,
+            snippet,
+            pageNum === firstHighlightPage && !scrollMarked
+          );
+          renderedHighlights += result.count;
+          if (result.target) {
+            scrollTarget = result.target;
+            scrollMarked = true;
+          }
         }
       }
 

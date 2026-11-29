@@ -2,9 +2,42 @@
 config.py — Kanooni Jawab Universal Configuration
 ==========================================
 All runtime settings loaded from environment variables.
-SQLModel table definitions live in ingestion/models.py.
+SQLModel table definitions live in models.py.
+
+Windows SSL workaround (inlined from ssl_fix.py):
+  On some Windows machines aiohttp raises ssl.SSLError: [ASN1: NOT_ENOUGH_DATA]
+  when create_default_context() reads the Windows cert-store.  We replace it
+  with one that loads CA certs from certifi instead.  Must run before any
+  HTTP/SSL client (google-genai, aiohttp, httpx …) is imported.
 """
-import ssl_fix  # noqa: F401 — before any HTTP/SSL clients
+import ssl as _ssl
+
+def _apply_ssl_fix() -> None:
+    try:
+        import certifi as _certifi
+    except ImportError:
+        return
+    _original = _ssl.create_default_context
+
+    def _patched(
+        purpose: _ssl.Purpose = _ssl.Purpose.SERVER_AUTH,
+        *,
+        cafile: str | None = None,
+        capath: str | None = None,
+        cadata: str | bytes | None = None,
+    ) -> _ssl.SSLContext:
+        if cafile or capath or cadata:
+            return _original(purpose, cafile=cafile, capath=capath, cadata=cadata)
+        ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = True
+        ctx.verify_mode = _ssl.CERT_REQUIRED
+        ctx.load_verify_locations(cafile=_certifi.where())
+        return ctx
+
+    _ssl.create_default_context = _patched  # type: ignore[assignment]
+
+_apply_ssl_fix()
+
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -119,13 +152,9 @@ class Config:
     ADMIN_API_TOKEN = os.getenv("ADMIN_API_TOKEN", "")
 
     _JURISDICTION_COLLECTION_KEYS = (
-        "hong_kong",
         "pakistan",
-        "united_kingdom",
         "canada",
-        "united_states",
-        "australia",
-        "india",
+        "who_global",
     )
 
     @classmethod

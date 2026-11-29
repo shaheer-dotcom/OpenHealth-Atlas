@@ -142,32 +142,27 @@ class MockAuthStore:
     _USERS: dict[str, UserProfile] = {
         # token_hash → UserProfile
         # Use sha256(token) as the key so raw tokens are never stored
-        hashlib.sha256(b"tok-hk-user-001").hexdigest(): UserProfile(
-            user_id="hk_001",
-            display_name="Alice Chan",
-            jurisdiction="Hong Kong",
-        ),
         hashlib.sha256(b"tok-pak-user-001").hexdigest(): UserProfile(
             user_id="pak_001",
             display_name="Ali Hassan",
             jurisdiction="Pakistan",
-        ),
-        hashlib.sha256(b"tok-uk-user-001").hexdigest(): UserProfile(
-            user_id="uk_001",
-            display_name="James Smith",
-            jurisdiction="United Kingdom",
         ),
         hashlib.sha256(b"tok-ca-user-001").hexdigest(): UserProfile(
             user_id="ca_001",
             display_name="Sarah Lee",
             jurisdiction="Canada",
         ),
+        hashlib.sha256(b"tok-who-user-001").hexdigest(): UserProfile(
+            user_id="who_001",
+            display_name="WHO Researcher",
+            jurisdiction="WHO Global",
+        ),
         hashlib.sha256(b"tok-admin-001").hexdigest(): UserProfile(
             user_id="admin_001",
             display_name="System Admin",
-            jurisdiction="Hong Kong",
+            jurisdiction="WHO Global",
             is_admin=True,
-            extra_jurisdictions=["Pakistan", "United Kingdom", "Canada"],
+            extra_jurisdictions=["Pakistan", "Canada", "WHO Global"],
         ),
     }
 

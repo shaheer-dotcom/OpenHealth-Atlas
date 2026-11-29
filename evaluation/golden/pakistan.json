@@ -1,20 +1,29 @@
 {
   "jurisdiction": "Pakistan",
-  "description": "Starter golden set for Pakistan legal corpus",
+  "description": "Starter golden set for Pakistan public-health guidance corpus",
   "items": [
     {
-      "id": "pk-general-001",
-      "query": "What is the standard of proof in civil proceedings in Pakistan?",
+      "id": "pk-imm-001",
+      "query": "What is the childhood immunization schedule in Pakistan?",
+      "doc_type": "Factsheet",
       "expected_docs": [],
       "must_cite": false,
-      "tags": ["general", "scenario"]
+      "tags": ["immunization", "epi", "factsheet"]
     },
     {
-      "id": "pk-custody-001",
-      "query": "What factors do courts consider when deciding child custody in Pakistan?",
+      "id": "pk-dengue-001",
+      "query": "What does official guidance say about dengue prevention in Pakistan?",
+      "doc_type": "Guideline",
       "expected_docs": [],
       "must_cite": false,
-      "tags": ["scenario", "family"]
+      "tags": ["dengue", "prevention", "guideline"]
+    },
+    {
+      "id": "pk-heat-001",
+      "query": "Heatwave precautions for older adults according to Pakistan public health guidance",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["heatwave", "scenario"]
     }
   ]
 }

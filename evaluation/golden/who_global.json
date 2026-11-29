@@ -1,0 +1,29 @@
+{
+  "jurisdiction": "WHO Global",
+  "description": "Starter golden set for WHO Global guidance corpus",
+  "items": [
+    {
+      "id": "who-ors-001",
+      "query": "What does WHO recommend for oral rehydration in diarrhoea?",
+      "doc_type": "Guideline",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["ors", "diarrhoea", "guideline"]
+    },
+    {
+      "id": "who-bf-001",
+      "query": "WHO recommendations on breastfeeding for newborns",
+      "doc_type": "Factsheet",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["breastfeeding", "mch", "factsheet"]
+    },
+    {
+      "id": "who-outbreak-001",
+      "query": "What general steps does WHO guidance suggest during an infectious disease outbreak response?",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["outbreak", "scenario"]
+    }
+  ]
+}

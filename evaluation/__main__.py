@@ -10,12 +10,12 @@ from retriever import LegalRetriever
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run Kanooni Jawab golden-set evaluation")
+    parser = argparse.ArgumentParser(description="Run OpenHealth Atlas golden-set evaluation")
     parser.add_argument(
         "--jurisdiction",
         action="append",
         dest="jurisdictions",
-        help="Registry key(s) to evaluate, e.g. hong_kong pakistan",
+        help="Registry key(s) to evaluate, e.g. pakistan canada who_global",
     )
     parser.add_argument(
         "--skip-judge",

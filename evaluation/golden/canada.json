@@ -1,0 +1,29 @@
+{
+  "jurisdiction": "Canada",
+  "description": "Starter golden set for Canada public-health guidance corpus",
+  "items": [
+    {
+      "id": "ca-imm-001",
+      "query": "What does NACI or the Canadian Immunization Guide recommend for routine childhood vaccines?",
+      "doc_type": "Guideline",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["immunization", "naci", "guideline"]
+    },
+    {
+      "id": "ca-travel-001",
+      "query": "What travel health notices or advisories apply for Canadians traveling abroad?",
+      "doc_type": "Factsheet",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["travel", "phac", "factsheet"]
+    },
+    {
+      "id": "ca-heat-001",
+      "query": "Official heat-health guidance for older adults in Canada",
+      "expected_docs": [],
+      "must_cite": false,
+      "tags": ["heat", "scenario"]
+    }
+  ]
+}

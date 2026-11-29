@@ -1,22 +1,24 @@
 """
-retriever.py — Kanooni Jawab Enhanced Multi-Jurisdiction Pipeline (v2)
-================================================================
+retriever.py — OpenHealth Atlas Multi-Country Public Health Pipeline
+====================================================================
 Full production pipeline with ALL improvements integrated:
 
-  1.  Jurisdiction enforcement   — from JurisdictionContext (server-enforced)
+  1.  Country/scope enforcement  — from JurisdictionContext (server-enforced)
   2.  Structured query detection — MetadataDB for exact-match SQL lookups
-  3.  Gemini Call #1             — intent + RAG-Fusion (jurisdiction-aware)
+  3.  Gemini Call #1             — intent + RAG-Fusion (country-aware)
   4.  Hybrid Search              — Dense + Sparse per sub-query
   5.  RRF Fusion                 — merge all ranked lists → Top-K
   6.  MMR Re-ranking             — diversity selection
   7.  Self-RAG retry             — re-queries on insufficient evidence
   8.  Per-intent prompts         — different prompt templates per intent type
   9.  Gemini Call #2             — grounded answer generation (streaming)
+
+Doc-type mapping (Qdrant payload):
+  Guideline  ← needs_cases / route "guideline" (protocols, clinical guidance)
+  Factsheet  ← needs_legislation / route "factsheet" (advisories, schedules)
 """
 
 from __future__ import annotations
-
-import ssl_fix  # noqa: F401 — must run before google.genai / aiohttp
 
 import json
 import logging
@@ -29,7 +31,6 @@ from typing import Any, Iterator, Optional
 from google import genai
 from qdrant_client import QdrantClient, models as qmodels
 
-from bge_m3_embeddings import embed_query_sparse, get_embeddings
 from config import Config
 from jurisdiction_registry import (
     build_case_routing_regex,
@@ -47,6 +48,116 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
+
+# Forward declaration so the inlined BGE functions below can reference `log`
+# (Python resolves names at call time, so this is valid even though
+# logging.basicConfig runs at the same module level).
+log = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# BGE-M3 embeddings (inlined from bge_m3_embeddings.py)
+# ---------------------------------------------------------------------------
+
+_bge_m3: Any | None = None
+_dense_dim: int | None = None
+
+
+def _get_bge_m3():
+    global _bge_m3
+    if _bge_m3 is None:
+        try:
+            from FlagEmbedding import BGEM3FlagModel
+        except ImportError as exc:
+            raise ImportError(
+                "FlagEmbedding is required for BAAI/bge-m3. "
+                "Install with: pip install FlagEmbedding"
+            ) from exc
+
+        log.info("Loading BGE-M3 model: %s", Config.EMBEDDING_MODEL)
+        _bge_m3 = BGEM3FlagModel(
+            Config.EMBEDDING_MODEL,
+            use_fp16=Config.BGE_M3_USE_FP16,
+        )
+    return _bge_m3
+
+
+def _encode_bge_m3(
+    texts: list[str],
+    *,
+    return_dense: bool,
+    return_sparse: bool,
+) -> dict[str, Any]:
+    model = _get_bge_m3()
+    return model.encode(
+        texts,
+        batch_size=max(1, Config.EMBEDDING_BATCH_SIZE),
+        max_length=Config.BGE_M3_MAX_LENGTH,
+        return_dense=return_dense,
+        return_sparse=return_sparse,
+        return_colbert_vecs=False,
+    )
+
+
+def _lexical_weights_to_sparse(lexical_weights: dict[Any, Any]) -> qmodels.SparseVector:
+    indices = [int(token_id) for token_id in lexical_weights]
+    values = [float(lexical_weights[token_id]) for token_id in lexical_weights]
+    return qmodels.SparseVector(indices=indices, values=values)
+
+
+def dense_dimension() -> int:
+    global _dense_dim
+    if _dense_dim is None:
+        output = _encode_bge_m3(["probe"], return_dense=True, return_sparse=False)
+        _dense_dim = len(output["dense_vecs"][0])
+        log.info("BGE-M3 dense dimension: %s", _dense_dim)
+    return _dense_dim
+
+
+def embed_chunks(chunks: list[str]) -> tuple[list[list[float]], list[qmodels.SparseVector]]:
+    """Return BGE-M3 dense and learned sparse vectors for Qdrant upsert."""
+    if not chunks:
+        return [], []
+
+    batch_size = max(1, Config.EMBEDDING_BATCH_SIZE)
+    total = len(chunks)
+    dense_vectors: list[list[float]] = []
+    sparse_vectors: list[qmodels.SparseVector] = []
+
+    log.info("Embedding %s chunk(s) with BGE-M3 in batches of %s...", total, batch_size)
+    for start in range(0, total, batch_size):
+        end = min(start + batch_size, total)
+        batch = chunks[start:end]
+        output = _encode_bge_m3(batch, return_dense=True, return_sparse=True)
+        dense_vectors.extend(output["dense_vecs"])
+        for lexical in output["lexical_weights"]:
+            sparse_vectors.append(_lexical_weights_to_sparse(lexical))
+
+    log.info("Finished embedding %s chunk(s).", total)
+    return dense_vectors, sparse_vectors
+
+
+def embed_query_sparse(text: str) -> qmodels.SparseVector:
+    output = _encode_bge_m3([text], return_dense=True, return_sparse=True)
+    return _lexical_weights_to_sparse(output["lexical_weights"][0])
+
+
+class BGEM3Embeddings:
+    """Dense embed_query / embed_documents interface used by the retriever."""
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        output = _encode_bge_m3(texts, return_dense=True, return_sparse=False)
+        return output["dense_vecs"]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]
+
+
+def get_embeddings() -> BGEM3Embeddings:
+    _get_bge_m3()
+    return BGEM3Embeddings()
+
 
 # ---------------------------------------------------------------------------
 # Intent data class
@@ -95,25 +206,29 @@ def reciprocal_rank_fusion(
 _SCENARIO_ANALYSIS_REGEX = re.compile(
     r"|".join([
         r"\bdiscuss\b", r"\banaly[sz]e\b", r"\bdetermine\b",
-        r"\bapplicable\s+standard\b", r"\bstandard\s+of\s+proof\b",
-        r"\bburden\s+of\s+proof\b", r"\brole\s+of\s+evidence\b",
-        r"\bcustody\b", r"\bcare\s+arrangement\b", r"\bcosts\b",
-        r"\binterim\s+arrangement\b", r"\ballegations?\b",
-        r"\bshould\s+determine\b",
+        r"\bwhat\s+should\b", r"\bwhen\s+should\b", r"\bhow\s+should\b",
+        r"\bpatient\b", r"\bsymptomatic\b", r"\bfever\b",
+        r"\bafter\s+travel\b", r"\bpregnant\b", r"\binfant\b",
+        r"\bchild\s+with\b", r"\brisk\s+group\b",
     ]),
     re.IGNORECASE,
 )
 
 _DOCUMENT_GROUNDED_REGEX = re.compile(
     r"|".join([
-        r"\bapplicant\b", r"\brespondent\b", r"\bpetitioner\b",
-        r"\bdefendant\b", r"\bplaintiff\b", r"\bappellant\b",
-        r"\bclaimant\b", r"\bcase name\b", r"\bthis case\b",
-        r"\bthis judgment\b", r"\bthis document\b", r"\bthis ordinance\b",
-        r"\baccording to the\b", r"\bkey factors\b", r"\bfactors for\b",
-        r"\bwho is the\b", r"\bwhat is the (case|judgment)\b",
+        r"\bthis\s+guideline\b", r"\bthis\s+protocol\b", r"\bthis\s+fact\s*sheet\b",
+        r"\bthis\s+document\b", r"\baccording\s+to\s+(the\s+)?(who|phac|nih|epi)\b",
+        r"\bkey\s+recommendations?\b", r"\bschedule\s+for\b",
+        r"\bwhat\s+does\s+(the\s+)?(guideline|protocol|advisory)\b",
+        r"\bwho\s+guideline\b", r"\bnaci\b", r"\bepi\s+schedule\b",
     ]),
     re.IGNORECASE,
+)
+
+_HEALTH_DISCLAIMER = (
+    "This is general information from published public-health guidance, "
+    "not personal medical advice. Seek a qualified health professional "
+    "for decisions about your own care."
 )
 
 
@@ -122,46 +237,61 @@ _DOCUMENT_GROUNDED_REGEX = re.compile(
 # ---------------------------------------------------------------------------
 
 _INTENT_SYSTEM_ADDITIONS: dict[str, str] = {
+    "factsheet": """
+FACTSHEET / ADVISORY RULES:
+- Prefer clear, public-facing language: key facts, precautions, when to seek care.
+- Cite the specific factsheet / advisory title and agency when available.
+- Note the publication year if present in sources; flag if guidance may be outdated.
+- Do not invent statistics, thresholds, or schedules that are not in the sources.
+""",
     "legislation": """
-LEGISLATION-SPECIFIC RULES:
-- Always cite the specific section/article number alongside the provision's content.
-- Note if a section has been amended, repealed, or has transitional provisions.
-- If multiple sections apply, list them in logical order (general → specific).
-- Distinguish between primary legislation and subsidiary legislation/regulations.
+FACTSHEET / ADVISORY RULES:
+- Prefer clear, public-facing language: key facts, precautions, when to seek care.
+- Cite the specific factsheet / advisory title and agency when available.
+- Note the publication year if present in sources; flag if guidance may be outdated.
+- Do not invent statistics, thresholds, or schedules that are not in the sources.
+""",
+    "guideline": """
+GUIDELINE / PROTOCOL RULES:
+- Structure answers around recommendations, eligibility, dosing/schedules only if sourced.
+- Distinguish strong recommendations vs conditional advice when the source does.
+- Note the issuing agency (WHO, MoH, PHAC, NACI, etc.) and document type.
+- Never invent clinical doses, vaccine schedules, or diagnostic criteria.
 """,
     "case_law": """
-CASE LAW-SPECIFIC RULES:
-- Identify the ratio decidendi (binding principle) vs obiter dicta.
-- Note the court level and whether the decision is binding or persuasive.
-- If multiple cases are cited, distinguish leading authority from supporting cases.
-- State the outcome clearly: allowed / dismissed / remitted / varied.
+GUIDELINE / PROTOCOL RULES:
+- Structure answers around recommendations, eligibility, dosing/schedules only if sourced.
+- Distinguish strong recommendations vs conditional advice when the source does.
+- Note the issuing agency (WHO, MoH, PHAC, NACI, etc.) and document type.
+- Never invent clinical doses, vaccine schedules, or diagnostic criteria.
 """,
     "hybrid": """
 HYBRID QUERY RULES:
-- First address the statutory framework (legislation), then how courts have
-  interpreted it (case law).
-- Cross-reference: when citing a case, note which statutory provisions it interpreted.
-- If legislation and case law appear to conflict, flag the tension explicitly.
+- First summarise the formal guideline/protocol recommendations, then supporting
+  factsheets or public advisories.
+- Cross-reference: when citing a factsheet, note if a related guideline exists.
+- If sources appear to conflict, flag the tension and prefer the more authoritative
+  or more recent document when that is clear from the retrieved text.
 """,
     "topic": """
 TOPIC QUERY RULES:
-- Structure your answer as: (1) Legal definition, (2) Statutory basis,
-  (3) Key judicial interpretations, (4) Practical application.
-- Use sources to ground each part; do not invent citations.
+- Structure your answer as: (1) What it is, (2) Official guidance summary,
+  (3) Prevention / action points, (4) When to seek care (if in sources).
+- Use sources to ground each part; do not invent citations or statistics.
 """,
     "scenario_analysis": """
-SCENARIO ANALYSIS RULES:
-- Apply the IRAC framework: Issue → Rule → Application → Conclusion.
-- Identify all relevant legal issues in the scenario first.
-- For each issue, cite the applicable statute sections and/or case principles.
-- Be explicit about gaps in evidence and how they affect the analysis.
-- Provide a clear conclusion per issue, noting any uncertainty.
+SCENARIO GUIDANCE RULES:
+- Frame as: Situation cues → What published guidance says → Practical next steps
+  from the sources → Limits / when professional care is needed.
+- Do NOT diagnose or prescribe. Only restate what retrieved guidance recommends.
+- Be explicit about gaps when sources do not cover the scenario.
 """,
     "generic": """
-GENERAL QUERY RULES:
-- Provide a clear, well-structured explanation using careful general legal knowledge.
-- Do not invent specific case citations, statute numbers, dates, or party names.
-- This answer is not grounded in a retrieved document corpus; keep it educational and high-level.
+GENERAL HEALTH-LITERACY RULES:
+- Provide a clear, high-level educational explanation.
+- Do not invent specific guideline titles, doses, schedules, or statistics.
+- This answer is not grounded in a retrieved corpus; keep it general and cautious.
+- Remind the user that personal medical decisions need a qualified professional.
 """,
 }
 
@@ -172,7 +302,7 @@ GENERAL QUERY RULES:
 
 class LegalRetriever:
     """
-    Full multi-jurisdiction Kanooni Jawab pipeline with all production improvements.
+    Full multi-country OpenHealth Atlas pipeline (public-health guidance RAG).
     """
 
     def __init__(self) -> None:
@@ -207,11 +337,11 @@ class LegalRetriever:
     @staticmethod
     def _canonical_doc_type(doc_type: str) -> str:
         kind = (doc_type or "").strip().lower()
-        if kind == "case":
-            return "Case"
-        if kind == "legislation":
-            return "Legislation"
-        raise ValueError("doc_type must be 'Case' or 'Legislation'.")
+        if kind in ("case", "guideline", "protocol"):
+            return "Guideline"
+        if kind in ("legislation", "factsheet", "advisory", "fact_sheet"):
+            return "Factsheet"
+        raise ValueError("doc_type must be 'Guideline' or 'Factsheet'.")
 
     def _collection_for(self, jurisdiction_key: str, doc_type: str = "") -> str:
         # doc_type is retained for call-site compatibility; Canada-style ingest
@@ -250,61 +380,64 @@ class LegalRetriever:
         vocab_block = get_vocab_hint_block(jurisdiction_ctx.registry_key)
         cfg = jurisdiction_ctx.config
 
-        court_hierarchy_str = ""
+        agency_hierarchy_str = ""
         if cfg and cfg.court_hierarchy:
-            court_hierarchy_str = (
-                f"Court hierarchy for {jurisdiction_ctx.canonical_name}:\n"
+            agency_hierarchy_str = (
+                f"Key agencies / programmes for {jurisdiction_ctx.canonical_name}:\n"
                 + "\n".join(f"  • {c}" for c in cfg.court_hierarchy)
             )
 
         return f"""
-You are Kanooni Jawab-Router, a legal query analyst for the {jurisdiction_ctx.canonical_name} jurisdiction.
+You are OpenHealth Atlas-Router, a public-health query analyst for the
+{jurisdiction_ctx.canonical_name} guidance scope.
 
 {vocab_block}
 
-{court_hierarchy_str}
+{agency_hierarchy_str}
 
 Given a user query you must:
 
 A) CLASSIFY INTENT into exactly one of:
-   - "generic"           — general legal concept or definition
-   - "specific_document" — asks about a named case, judgment, or statute
-   - "topic"             — a legal topic/area of law
-   - "case_law"          — asks specifically about court judgments/decisions
-   - "legislation"       — asks about statutes, ordinances, sections, act numbers
-   - "hybrid"            — requires both case law and legislation
-   - "scenario_analysis" — asks to apply law to a set of facts
+   - "generic"           — general health-literacy concept (no corpus needed)
+   - "specific_document" — asks about a named guideline, protocol, or factsheet
+   - "topic"             — a public-health topic area
+   - "guideline"         — clinical/public-health guidelines or protocols
+     (also accept legacy label "case_law" with the same meaning)
+   - "factsheet"         — factsheets, advisories, schedules, public notices
+     (also accept legacy label "legislation" with the same meaning)
+   - "hybrid"            — requires both guidelines and factsheets
+   - "scenario_analysis" — apply published guidance to a described situation
 
 B) DETERMINE routing:
-   - needs_cases:       true/false
-   - needs_legislation: true/false
+   - needs_cases:       true/false  (true = search Guideline documents)
+   - needs_legislation: true/false  (true = search Factsheet documents)
    - For intent_type "generic" that is NOT document-grounded: set BOTH needs_cases
      and needs_legislation to false and route_label to "generic" (no corpus search).
 
-C) DETERMINE document_grounded: true when the query references specific parties,
-   case names, act/cap/section numbers, or "this case/judgment/ordinance".
+C) DETERMINE document_grounded: true when the query references a specific guideline,
+   protocol, factsheet, agency circular, immunization schedule, or "this document".
 
-D) DETERMINE is_structured: true when the query asks for a list/count of cases/laws
-   by court, year, judge, or act number — i.e. a metadata search, not semantic.
+D) DETERMINE is_structured: true when the query asks for a list/count of documents
+   by agency, year, topic, or disease — i.e. a metadata search, not semantic.
 
 E) GENERATE RAG-FUSION sub-queries:
-   Produce 2 alternative phrasings that preserve legal meaning but vary vocabulary
-   using {jurisdiction_ctx.canonical_name}-specific legal terminology.
+   Produce 2 alternative phrasings that preserve meaning but vary vocabulary
+   using {jurisdiction_ctx.canonical_name}-specific public-health terminology.
    Include the ORIGINAL query as sub_queries[0].
 
 Return ONLY ONE valid JSON object:
 {{
-  "intent_type": "<one of the seven types above>",
+  "intent_type": "<one of the types above>",
   "is_document_grounded": <true|false>,
   "is_structured": <true|false>,
   "needs_cases": <true|false>,
   "needs_legislation": <true|false>,
-  "route_label": "<case|legislation|hybrid|ambiguous|generic|structured>",
+  "route_label": "<guideline|factsheet|hybrid|ambiguous|generic|structured>",
   "sub_queries": ["<original>", "<variant1>", "<variant2>"],
   "rationale": "<one sentence explaining the classification>"
 }}
 
-USER QUERY (Jurisdiction: {jurisdiction_ctx.canonical_name}):
+USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
 {query}
 """
 
@@ -404,9 +537,9 @@ USER QUERY (Jurisdiction: {jurisdiction_ctx.canonical_name}):
         elif leg_hit and case_hit:
             route, nc, nl, intent_type = "hybrid", True, True, "hybrid"
         elif leg_hit:
-            route, nc, nl, intent_type = "legislation", False, True, "legislation"
+            route, nc, nl, intent_type = "factsheet", False, True, "factsheet"
         elif case_hit:
-            route, nc, nl, intent_type = "case", True, False, "case_law"
+            route, nc, nl, intent_type = "guideline", True, False, "guideline"
         elif scenario_hit:
             route, nc, nl, intent_type = "hybrid", True, True, "scenario_analysis"
         else:
@@ -436,11 +569,10 @@ USER QUERY (Jurisdiction: {jurisdiction_ctx.canonical_name}):
         jname = jurisdiction_ctx.canonical_name
 
         generic_synonyms = [
-            ("legislation", "statute"), ("statute", "legislation"),
-            ("ordinance", "act"), ("act", "ordinance"),
-            ("assets", "property"), ("property", "assets"),
-            ("case", "judgment"), ("judgment", "ruling"),
-            ("court", "tribunal"),
+            ("guideline", "protocol"), ("protocol", "clinical guidance"),
+            ("factsheet", "advisory"), ("advisory", "fact sheet"),
+            ("vaccination", "immunization"), ("immunization", "vaccine schedule"),
+            ("outbreak", "epidemic"), ("prevention", "precaution"),
         ]
 
         for old, new in generic_synonyms:
@@ -456,7 +588,7 @@ USER QUERY (Jurisdiction: {jurisdiction_ctx.canonical_name}):
             sub_queries.append(f"{query} — {jname} {hint}")
 
         if len(sub_queries) < 4:
-            sub_queries.append(f"legal provisions related to: {query}")
+            sub_queries.append(f"public health guidance related to: {query}")
 
         return sub_queries[:5]
 
@@ -500,20 +632,23 @@ USER QUERY (Jurisdiction: {jurisdiction_ctx.canonical_name}):
     ) -> str:
         intent_addition = _INTENT_SYSTEM_ADDITIONS.get("generic", "")
         return f"""
-You are Kanooni Jawab, a legal research assistant specialised in {jurisdiction_ctx.canonical_name} law.
+You are OpenHealth Atlas, a public-health guidance assistant for the
+{jurisdiction_ctx.canonical_name} scope.
 
-Active jurisdiction: {jurisdiction_ctx.canonical_name}
+Active scope: {jurisdiction_ctx.canonical_name}
 Query intent: {intent.intent_type}
 
 {intent_addition.strip()}
 
 DIRECT-ANSWER MODE (no retrieved corpus):
-- Answer using careful general legal knowledge only.
-- Do NOT invent specific case citations, statute numbers, dates, or party names.
+- Answer using careful general public-health literacy only.
+- Do NOT invent guideline titles, doses, vaccine schedules, statistics, or agency circulars.
 - Do NOT claim the answer is grounded in retrieved documents.
+- Do NOT diagnose or prescribe.
 - Set "sources_used": [] and "insufficient_evidence": false when you can explain the concept.
-- If the question requires jurisdiction-specific statute text or a named case you cannot
-  answer from general knowledge, say so briefly and set "insufficient_evidence": true.
+- If the question needs country-specific official guidance you cannot recall safely,
+  say so briefly and set "insufficient_evidence": true.
+- End the answer with this disclaimer line: "{_HEALTH_DISCLAIMER}"
 
 LANGUAGE: Match the user's query language entirely.
 
@@ -613,8 +748,8 @@ Return JSON only.
                 key="doc_type", match=qmodels.MatchValue(value=canonical_type)
             ))
 
-        # Jurisdiction-specific legislation ID filtering
-        if canonical_type == "Legislation":
+        # Country-specific factsheet / guideline ID filtering
+        if canonical_type == "Factsheet":
             leg_conditions = get_legislation_qdrant_conditions(query, jurisdiction_key)
             if leg_conditions:
                 must.append(
@@ -852,24 +987,27 @@ Return JSON only.
 
         if general_mode:
             grounding_rule = """
-GENERAL LEGAL MODE:
-- You may use careful general legal knowledge for definitions and topic-level questions.
-- Do NOT invent specific case citations, statute numbers, dates, or jurisdiction-specific rules.
+GENERAL HEALTH-LITERACY MODE:
+- You may use careful general public-health knowledge for definitions and topic-level questions.
+- Do NOT invent guideline titles, doses, schedules, statistics, or country-specific rules.
 - If RETRIEVED SOURCES contain relevant information, you MUST cite them via "sources_used".
 - Set "insufficient_evidence": false if you can provide a valid explanation.
+- Do NOT diagnose or prescribe.
 """
         else:
             grounding_rule = f"""
-DOCUMENT-GROUNDED MODE (jurisdiction: {jurisdiction_ctx.canonical_name}):
+DOCUMENT-GROUNDED MODE (scope: {jurisdiction_ctx.canonical_name}):
 - Every factual claim MUST be grounded in RETRIEVED SOURCES.
 - Do NOT use outside knowledge. Cite [SOURCE N] ids in "sources_used".
 - If sources do not support the answer, set "insufficient_evidence": true.
+- Do NOT diagnose or prescribe; only restate published guidance.
 """
 
         return f"""
-You are Kanooni Jawab, a legal research assistant specialised in {jurisdiction_ctx.canonical_name} law.
+You are OpenHealth Atlas, a public-health guidance assistant for the
+{jurisdiction_ctx.canonical_name} scope.
 
-Active jurisdiction: {jurisdiction_ctx.canonical_name}
+Active scope: {jurisdiction_ctx.canonical_name}
 Query intent: {intent_type}
 Document-grounded mode: {document_grounded}
 
@@ -881,6 +1019,7 @@ CRITICAL — PREFER ANSWERING OVER REFUSING:
 - If RETRIEVED SOURCES contain ANY relevant information, attempt an answer and cite those sources.
 - Only return "Insufficient evidence" when sources are truly unrelated to the query.
 - For partial information, answer what you can and note the gaps explicitly.
+- End every answer with this disclaimer line: "{_HEALTH_DISCLAIMER}"
 
 LANGUAGE: Match the user's query language entirely.
 
@@ -1033,13 +1172,19 @@ Return JSON only.
             if not isinstance(highlights, list):
                 highlights = []
             parent_id = c.get("parent_id")
-            file_url = c.get("file_url")
-            if not file_url and parent_id:
+            # Always serve through the API so S3 credentials/presign/proxy
+            # stay on the server (browser cannot open private S3 URLs).
+            if parent_id:
                 file_url = f"/api/documents/{parent_id}/file"
+            else:
+                file_url = c.get("file_url") or None
             page = None
             if highlights:
                 first = highlights[0] if isinstance(highlights[0], dict) else {}
                 page = first.get("page")
+            # Snippet used by the PDF viewer to match PDF.js text-layer items
+            # for line-by-line highlighting when ingest only stored a union bbox.
+            snippet = str(c.get("text", "") or "").strip()
             refs.append({
                 "source_id": i,
                 "file_name": doc_name or source_file or "unknown",
@@ -1052,6 +1197,7 @@ Return JSON only.
                 "file_url": file_url,
                 "highlights": highlights,
                 "page": page,
+                "text": snippet[:4000],
                 "has_pdf_view": bool(file_url and highlights),
                 "dense_score": c.get("_dense_score", None),
                 "sparse_score": c.get("_sparse_score", None),
@@ -1254,9 +1400,9 @@ Return JSON only.
             # Both doc types live in one collection — one search pass is enough
             _run_collection("any")
         elif intent.needs_cases:
-            _run_collection("case")
+            _run_collection("guideline")
         elif intent.needs_legislation:
-            _run_collection("legislation")
+            _run_collection("factsheet")
 
         # ── RRF Fusion ──
         fused_chunks = self._fuse_results(all_ranked_lists, all_score_maps, top_n=100)
@@ -1445,14 +1591,14 @@ Return JSON only.
             all_score_maps.append(score_map)
 
         if intent.needs_cases and intent.needs_legislation:
-            yield {"type": "thinking", "data": {"step": "Searching case law & legislation (dense + sparse)..."}}
+            yield {"type": "thinking", "data": {"step": "Searching guidelines & factsheets (dense + sparse)..."}}
             _run_collection("any")
         elif intent.needs_cases:
-            yield {"type": "thinking", "data": {"step": "Searching case law (dense + sparse)..."}}
-            _run_collection("case")
+            yield {"type": "thinking", "data": {"step": "Searching guidelines (dense + sparse)..."}}
+            _run_collection("guideline")
         elif intent.needs_legislation:
-            yield {"type": "thinking", "data": {"step": "Searching legislation (dense + sparse)..."}}
-            _run_collection("legislation")
+            yield {"type": "thinking", "data": {"step": "Searching factsheets (dense + sparse)..."}}
+            _run_collection("factsheet")
 
         yield {"type": "thinking", "data": {"step": "Fusing and re-ranking results..."}}
         fused_chunks = self._fuse_results(all_ranked_lists, all_score_maps, top_n=100)
@@ -1564,7 +1710,7 @@ Return JSON only.
             if self.should_skip_retrieval(intent):
                 yield {
                     "type": "thinking",
-                    "data": {"step": "Answering from general legal knowledge (no corpus search)..."},
+                    "data": {"step": "Answering from general health literacy (no corpus search)..."},
                 }
                 parsed = yield from self._direct_answer_events(
                     query, jurisdiction_ctx, intent
@@ -1797,16 +1943,13 @@ def main() -> None:
     from middleware import dev_context
 
     print(
-        "Kanooni Jawab Multi-Jurisdiction CLI\n"
-        "Pipeline: Jurisdiction -> Intent -> SQL/Vector -> RRF -> Self-RAG -> Answer\n"
+        "OpenHealth Atlas Multi-Country CLI\n"
+        "Pipeline: Scope -> Intent -> SQL/Vector -> RRF -> Self-RAG -> Answer\n"
     )
 
-    supported = [
-        "Hong Kong", "Pakistan", "United Kingdom",
-        "Canada", "United States", "Australia", "India",
-    ]
-    print("Supported jurisdictions:", ", ".join(supported))
-    jname = input("Your jurisdiction: ").strip()
+    supported = ["Pakistan", "Canada", "WHO Global"]
+    print("Supported scopes:", ", ".join(supported))
+    jname = input("Your country / scope: ").strip()
 
     try:
         ctx = dev_context(jname)

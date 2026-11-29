@@ -3,7 +3,45 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
+
+
+def _patch_ssl_for_windows_cert_store() -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ssl
+
+        import certifi
+    except ImportError:
+        return
+
+    ca_bundle = certifi.where()
+    os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", ca_bundle)
+
+    def _create_default_context(
+        purpose=ssl.Purpose.SERVER_AUTH,
+        *,
+        cafile=None,
+        capath=None,
+        cadata=None,
+    ):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.check_hostname = True
+        context.load_verify_locations(
+            cafile=cafile or ca_bundle,
+            capath=capath,
+            cadata=cadata,
+        )
+        return context
+
+    ssl.create_default_context = _create_default_context  # type: ignore[method-assign]
+
+
+_patch_ssl_for_windows_cert_store()
 
 from qdrant_client import models as qmodels
 
@@ -80,6 +118,7 @@ def embed_chunks(chunks: list[str]) -> tuple[list[list[float]], list[qmodels.Spa
     for start in range(0, total, batch_size):
         end = min(start + batch_size, total)
         batch = chunks[start:end]
+        log.info("Embedding batch %s-%s of %s", start + 1, end, total)
         output = _encode_bge_m3(batch, return_dense=True, return_sparse=True)
         dense_vectors.extend(output["dense_vecs"])
         for lexical in output["lexical_weights"]:
@@ -89,17 +128,10 @@ def embed_chunks(chunks: list[str]) -> tuple[list[list[float]], list[qmodels.Spa
     return dense_vectors, sparse_vectors
 
 
-def embed_query_sparse(text: str) -> qmodels.SparseVector:
-    output = _encode_bge_m3([text], return_dense=True, return_sparse=True)
-    return _lexical_weights_to_sparse(output["lexical_weights"][0])
-
-
-class BGEM3Embeddings:
-    """Dense embed_query / embed_documents interface used by the retriever and RAPTOR."""
+class BGEM3LangChainEmbeddings:
+    """LangChain-compatible dense-only wrapper for SemanticChunker."""
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
         output = _encode_bge_m3(texts, return_dense=True, return_sparse=False)
         return output["dense_vecs"]
 
@@ -107,6 +139,5 @@ class BGEM3Embeddings:
         return self.embed_documents([text])[0]
 
 
-def get_embeddings() -> BGEM3Embeddings:
-    _get_bge_m3()
-    return BGEM3Embeddings()
+def get_langchain_embeddings() -> BGEM3LangChainEmbeddings:
+    return BGEM3LangChainEmbeddings()

@@ -1,6 +1,6 @@
 """
-api.py — FastAPI web server for Kanooni Jawab chat UI
-==============================================
+api.py — FastAPI web server for OpenHealth Atlas chat UI
+========================================================
 Run:  uvicorn api:app --reload --port 8000
 """
 
@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from config import Config
-from document_lookup import get_document_metadata
+from models import get_document_metadata
 from evaluation.report import matrix_summary
 from evaluation.runner import get_latest_run, is_run_in_progress, run_evaluation_background
 from middleware import dev_context, normalize_jurisdiction
@@ -29,7 +29,7 @@ from retriever import LegalRetriever
 
 log = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = Path(__file__).parent / "frontend"
 
 _retriever: Optional[LegalRetriever] = None
 _retriever_lock = threading.Lock()
@@ -64,7 +64,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Kanooni Jawab", lifespan=lifespan)
+app = FastAPI(title="OpenHealth Atlas", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -94,13 +94,9 @@ def _require_admin(x_admin_token: str = Header(default="", alias="X-Admin-Token"
 
 
 SUPPORTED_JURISDICTIONS = [
-    "Canada",
-    "Hong Kong",
     "Pakistan",
-    "United Kingdom",
-    "United States",
-    "Australia",
-    "India",
+    "Canada",
+    "WHO Global",
 ]
 
 
@@ -137,28 +133,54 @@ def _object_key_from_file_url(file_url: str) -> str:
     return path
 
 
-def _presigned_s3_url(file_url: str) -> Optional[str]:
+def _s3_client():
     if not Config.AWS_ACCESS_KEY_ID or not Config.AWS_SECRET_ACCESS_KEY or not Config.S3_BUCKET:
         return None
     try:
         import boto3
     except ImportError:
+        log.warning("boto3 is not installed; cannot fetch PDFs from S3")
+        return None
+    return boto3.client(
+        "s3",
+        aws_access_key_id=Config.AWS_ACCESS_KEY_ID,
+        aws_secret_access_key=Config.AWS_SECRET_ACCESS_KEY,
+        region_name=Config.AWS_REGION,
+    )
+
+
+def _stream_s3_pdf(file_url: str, download_name: str) -> Optional[StreamingResponse]:
+    """Fetch PDF bytes from S3 and stream same-origin (avoids browser CORS)."""
+    client = _s3_client()
+    if client is None:
         return None
     try:
         object_key = _object_key_from_file_url(file_url)
-        client = boto3.client(
-            "s3",
-            aws_access_key_id=Config.AWS_ACCESS_KEY_ID,
-            aws_secret_access_key=Config.AWS_SECRET_ACCESS_KEY,
-            region_name=Config.AWS_REGION,
-        )
-        return client.generate_presigned_url(
-            ClientMethod="get_object",
-            Params={"Bucket": Config.S3_BUCKET, "Key": object_key},
-            ExpiresIn=Config.S3_PRESIGN_EXPIRES_SECONDS,
+        obj = client.get_object(Bucket=Config.S3_BUCKET, Key=object_key)
+        body = obj["Body"]
+
+        def _iter():
+            while True:
+                chunk = body.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+        headers = {
+            "Content-Disposition": f'inline; filename="{download_name}"',
+            "Cache-Control": "private, max-age=300",
+        }
+        content_length = obj.get("ContentLength")
+        if content_length is not None:
+            headers["Content-Length"] = str(content_length)
+
+        return StreamingResponse(
+            _iter(),
+            media_type="application/pdf",
+            headers=headers,
         )
     except Exception as exc:
-        log.warning("S3 presign failed for %s: %s", file_url, exc)
+        log.warning("S3 get_object failed for %s: %s", file_url, exc)
         return None
 
 
@@ -168,15 +190,22 @@ def get_document_file(doc_id: str):
     if not meta:
         raise HTTPException(status_code=404, detail="Document not found")
 
+    file_name = meta.get("file_name") or f"{doc_id}.pdf"
     file_url = str(meta.get("file_url") or "")
+
+    # Prefer streaming from S3 so PDF.js never talks to Amazon directly.
     if file_url.startswith(("http://", "https://", "s3://")):
-        presigned = _presigned_s3_url(file_url)
-        if presigned:
-            return RedirectResponse(url=presigned, status_code=302)
+        streamed = _stream_s3_pdf(file_url, file_name)
+        if streamed is not None:
+            return streamed
+        # Last resort: public HTTP(S) redirect (may still fail CORS in PDF.js).
         if file_url.startswith(("http://", "https://")):
             return RedirectResponse(url=file_url, status_code=302)
+        raise HTTPException(
+            status_code=502,
+            detail="Could not fetch PDF from S3. Check AWS credentials and object key.",
+        )
 
-    file_name = meta.get("file_name") or f"{doc_id}.pdf"
     candidates = [
         Path(Config.PDF_STORAGE_DIR) / f"{doc_id}.pdf",
         Path(Config.PDF_STORAGE_DIR) / file_name,

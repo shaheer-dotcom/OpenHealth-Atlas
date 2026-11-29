@@ -4,11 +4,11 @@ ingestion/models.py — Per-Jurisdiction Postgres Table Definitions
 One table per (jurisdiction × document_type) combination.
 
 Tables created:
-  Cases:       hk_case_metadata | pak_case_metadata | uk_case_metadata
+  Cases:       hk_case_metadata | pk_case_metadata | uk_case_metadata
                ca_case_metadata | us_case_metadata  | au_case_metadata
                in_case_metadata
 
-  Legislation: hk_legis_metadata | pak_legis_metadata | uk_legis_metadata
+  Legislation: hk_legis_metadata | pk_legis_metadata | uk_legis_metadata
                ca_legis_metadata  | us_legis_metadata  | au_legis_metadata
                in_legis_metadata
 
@@ -152,24 +152,31 @@ class HKLegisMetadata(BaseLegisMetadata, table=True):
 
 
 # =============================================================================
-# PAKISTAN  →  pak_case_metadata  |  pak_legis_metadata
+# PAKISTAN  →  pk_case_metadata  |  pk_legis_metadata
 # =============================================================================
+# Live DB uses the "pk_" prefix (not "pak_"). IDs are bigint, matching Qdrant parent_id.
 
 class PakCaseMetadata(BaseCaseMetadata, table=True):
-    __tablename__ = "pak_case_metadata"
-    # Reporter: PLD | SCMR | PCrLJ | CLC
-    case_reporter:       str = Field(default="", index=True)
-    # Bench: full bench / division bench / single bench
-    bench_composition:   str = Field(default="")
-    # Law points decided (Pakistan judgment style)
-    law_points_decided:  str = Field(default="", sa_type=Text)
+    __tablename__ = "pk_case_metadata"
+    id: int | None = Field(
+        default=None,
+        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
+    )
+    province:              str = Field(default="")
+    language_of_proceeding: str = Field(default="")
+    citation_code:         str = Field(default="")
+    case_category:         str = Field(default="")
 
 
 class PakLegisMetadata(BaseLegisMetadata, table=True):
-    __tablename__ = "pak_legis_metadata"
-    # Federal vs provincial statute
-    statute_level:  str = Field(default="")   # federal | provincial
-    province:       str = Field(default="")   # Punjab | Sindh | KPK | Balochistan | Federal
+    __tablename__ = "pk_legis_metadata"
+    # Columns present on the live pk_legis_metadata table
+    rsc_reference:      str = Field(default="")
+    jurisdiction_level: str = Field(default="")  # federal | provincial
+    province:           str = Field(default="")  # Punjab | Sindh | KPK | Balochistan | Federal
+    cap_number:         str = Field(default="", index=True)
+    cap_label:          str = Field(default="")
+    cap_type:           str = Field(default="")
 
 
 # =============================================================================
@@ -353,3 +360,65 @@ def init_db() -> None:
     """Create Postgres database (if needed) and all per-jurisdiction tables."""
     ensure_database_exists()
     SQLModel.metadata.create_all(engine)
+
+
+# =============================================================================
+# DOCUMENT LOOKUP  (merged from document_lookup.py)
+# =============================================================================
+# Queries Postgres to resolve a doc_id → metadata dict used by the API.
+
+from typing import Any, Optional  # noqa: F811 (already imported above via Type)
+from sqlmodel import Session as _Session
+
+
+def _lookup_keys(doc_id: str) -> list[Any]:
+    keys: list[Any] = [doc_id]
+    try:
+        keys.append(int(doc_id))
+    except (TypeError, ValueError):
+        pass
+    return keys
+
+
+def _get_row(session: _Session, model: Any, doc_id: str) -> Any | None:
+    for key in _lookup_keys(doc_id):
+        try:
+            row = session.get(model, key)
+        except Exception:
+            # Missing tables (other jurisdictions) abort the transaction —
+            # roll back so later models in the registry can still be queried.
+            try:
+                session.rollback()
+            except Exception:
+                pass
+            continue
+        if row is not None:
+            return row
+    return None
+
+
+def get_document_metadata(doc_id: str) -> Optional[dict[str, Any]]:
+    with _Session(engine) as session:
+        for model in CASE_MODEL_REGISTRY.values():
+            case = _get_row(session, model, doc_id)
+            if case:
+                return {
+                    "doc_id": str(getattr(case, "id", doc_id)),
+                    "file_name": case.file_name,
+                    "doc_name": case.case_name,
+                    "doc_type": "Case",
+                    "file_url": case.file_url,
+                    "jurisdiction": case.jurisdiction,
+                }
+        for model in LEGIS_MODEL_REGISTRY.values():
+            legis = _get_row(session, model, doc_id)
+            if legis:
+                return {
+                    "doc_id": str(getattr(legis, "id", doc_id)),
+                    "file_name": legis.file_name,
+                    "doc_name": legis.legislation_name,
+                    "doc_type": "Legislation",
+                    "file_url": legis.file_url,
+                    "jurisdiction": legis.jurisdiction,
+                }
+    return None

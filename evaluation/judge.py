@@ -5,10 +5,8 @@ import logging
 import re
 from typing import Any
 
-import ssl_fix  # noqa: F401 — must run before google.genai / aiohttp
-from google import genai
-
 from config import Config
+from google import genai
 
 log = logging.getLogger(__name__)
 

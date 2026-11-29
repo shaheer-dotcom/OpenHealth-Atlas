@@ -1,18 +1,18 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kanooni Jawab — Legal Research</title>
+  <title>OpenHealth Atlas — Public Health Guidance</title>
   <script>
     (function () {
-      var t = localStorage.getItem("kanooni-jawab-theme");
+      var t = localStorage.getItem("openhealth-atlas-theme");
       if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -24,8 +24,8 @@
   <div class="app-layout">
   <header class="header glass-panel glass-panel--sm">
     <div class="logo">
-      <span class="logo-icon">⚖</span>
-      <span class="logo-text">Kanooni Jawab</span>
+      <span class="logo-icon" aria-hidden="true">+</span>
+      <span class="logo-text">OpenHealth Atlas</span>
     </div>
     <div class="header-actions">
       <div class="header-meta" id="header-meta"></div>
@@ -43,12 +43,12 @@
   <main class="chat-shell glass-panel" id="chat-shell">
     <div class="chat-column" id="chat-column">
     <div class="welcome" id="welcome">
-      <h1>Legal research, grounded in your jurisdiction</h1>
-      <p>Ask about case law, legislation, or legal scenarios. Answers are retrieved from your corpus and cited with sources.</p>
+      <h1>Public-health guidance, grounded in your country</h1>
+      <p>Ask about WHO and national ministry guidelines, factsheets, and advisories. Answers are retrieved from your corpus and cited with sources.</p>
       <div class="suggestions">
-        <button type="button" class="suggestion" data-q="What is the standard of proof in custody cases?">Custody standard of proof</button>
-        <button type="button" class="suggestion" data-q="Explain the burden of proof in civil proceedings">Burden of proof in civil cases</button>
-        <button type="button" class="suggestion" data-q="What factors do courts consider for child custody arrangements?">Child custody factors</button>
+        <button type="button" class="suggestion" data-q="What is the childhood immunization schedule?">Childhood immunization schedule</button>
+        <button type="button" class="suggestion" data-q="What does official guidance say about dengue prevention?">Dengue prevention guidance</button>
+        <button type="button" class="suggestion" data-q="Heatwave precautions for older adults">Heatwave precautions</button>
       </div>
     </div>
     </div>
@@ -62,18 +62,14 @@
       <input
         type="text"
         id="query-input"
-        placeholder="Ask Kanooni Jawab..."
+        placeholder="Ask OpenHealth Atlas..."
         autocomplete="off"
         disabled
       />
-      <select id="jurisdiction-select" aria-label="Jurisdiction" disabled>
-        <option value="Canada" selected>Canada</option>
-        <option value="Hong Kong">Hong Kong</option>
-        <option value="Pakistan">Pakistan</option>
-        <option value="United Kingdom">United Kingdom</option>
-        <option value="United States">United States</option>
-        <option value="Australia">Australia</option>
-        <option value="India">India</option>
+      <select id="jurisdiction-select" aria-label="Country or agency scope" disabled>
+        <option value="Pakistan" selected>Pakistan</option>
+        <option value="Canada">Canada</option>
+        <option value="WHO Global">WHO Global</option>
       </select>
       <button type="submit" class="send-btn" id="send-btn" disabled aria-label="Send">
         <svg class="send-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -81,14 +77,14 @@
         </svg>
       </button>
     </form>
-    <p class="disclaimer">Kanooni Jawab retrieves from your legal corpus. Verify citations before relying on answers.</p>
+    <p class="disclaimer">OpenHealth Atlas retrieves from published public-health guidance. This is not personal medical advice — verify sources and consult a qualified professional.</p>
   </div>
   </div>
 
   <div class="boot-overlay" id="boot-overlay">
     <div class="boot-card glass-panel">
       <div class="orb-loader orb-loader-lg"></div>
-      <p class="boot-title">Initializing Kanooni Jawab</p>
+      <p class="boot-title">Initializing OpenHealth Atlas</p>
       <p class="boot-sub" id="boot-status">Loading models and connecting to Qdrant...</p>
     </div>
   </div>

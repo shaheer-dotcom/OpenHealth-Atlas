@@ -32,7 +32,7 @@ def print_matrix(report: dict[str, Any]) -> None:
         "Overall",
     ]
     print("\n" + "=" * 110)
-    print("Kanooni Jawab Evaluation Matrix")
+    print("OpenHealth Atlas Evaluation Matrix")
     print("=" * 110)
     print(
         f"{'Jurisdiction':<18} {'Items':>5} {'Faith':>8} {'Rel':>8} {'Prec':>8} "
