@@ -157,7 +157,7 @@ log = logging.getLogger(__name__)
 
 
 # =============================================================================
-# POSTGRES MODELS  (Canada: ca_case_metadata / ca_legis_metadata)
+# POSTGRES MODELS  (Canada: ca_guideline_metadata / ca_factsheet_metadata)
 # Table names and columns match retrieval/models.py exactly.
 # =============================================================================
 # Pool sized to the number of concurrent ingest workers so parallel metadata
@@ -172,46 +172,39 @@ engine = create_engine(
 )
 
 
-class BaseCaseMetadata(SQLModel, table=False):
-    """Shared schema for every jurisdiction's case table."""
-    id: int | None = Field(
-        default=None,
-        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
-    )
+class BaseGuidelineMetadata(SQLModel, table=False):
+    """Shared schema for every scope's guideline table."""
+    id: int | None = Field(default=None, primary_key=True, sa_type=BigInteger)
     file_name:      str = Field(default="", index=True)
     file_hash:      str = Field(default="", index=True)
 
     # Identity
-    case_name:        str = Field(default="")
+    title:        str = Field(default="")
     jurisdiction:     str = Field(default="", index=True)
     jurisdiction_key: str = Field(default="", index=True)
 
     # Structured metadata
-    case_number:       str = Field(default="")
-    case_citation:     str = Field(default="", index=True)
-    case_court:        str = Field(default="", index=True)
-    case_country:      str = Field(default="")
-    case_type:         str = Field(default="")
-    case_decision_date: str = Field(default="")
-    case_year:         int = Field(default=0, index=True)
+    document_id:       str = Field(default="")
+    citation:     str = Field(default="", index=True)
+    issuing_agency:        str = Field(default="", index=True)
+    country:      str = Field(default="")
+    document_subtype:         str = Field(default="")
+    publication_date: str = Field(default="")
+    year:         int = Field(default=0, index=True)
 
     # Parties
-    case_petitioner_name: str = Field(default="")
-    case_petitioner_role: str = Field(default="")
-    case_respondent_name: str = Field(default="")
-    case_respondent_role: str = Field(default="")
+    topic: str = Field(default="")
+    audience: str = Field(default="")
+    secondary_topic: str = Field(default="")
 
     # Substance
-    case_submission_dates:     str = Field(default="", sa_type=Text)
-    case_summary:              str = Field(default="", sa_type=Text)
-    case_legal_references:     str = Field(default="", sa_type=Text)
-    case_successful_party:     str = Field(default="")
-    case_costs_order:          str = Field(default="")
-    case_reasons_for_deviation: str = Field(default="", sa_type=Text)
-    case_key_issues:           str = Field(default="", sa_type=Text)
-    case_key_points:           str = Field(default="", sa_type=Text)
-    case_keywords:             str = Field(default="", sa_type=Text)
-    case_key_phrases:          str = Field(default="", sa_type=Text)
+    revision_dates:     str = Field(default="", sa_type=Text)
+    summary:              str = Field(default="", sa_type=Text)
+    related_documents:     str = Field(default="", sa_type=Text)
+    key_issues:           str = Field(default="", sa_type=Text)
+    key_points:           str = Field(default="", sa_type=Text)
+    keywords:             str = Field(default="", sa_type=Text)
+    key_phrases:          str = Field(default="", sa_type=Text)
 
     # Storage / audit
     file_url:      str | None = Field(default=None)
@@ -219,39 +212,36 @@ class BaseCaseMetadata(SQLModel, table=False):
     ingest_error:  str | None = Field(default=None)
 
 
-class BaseLegisMetadata(SQLModel, table=False):
-    """Shared schema for every jurisdiction's legislation table."""
-    id: int | None = Field(
-        default=None,
-        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
-    )
+class BaseFactsheetMetadata(SQLModel, table=False):
+    """Shared schema for every scope's factsheet table."""
+    id: int | None = Field(default=None, primary_key=True, sa_type=BigInteger)
     file_name:      str = Field(default="", index=True)
     file_hash:      str = Field(default="", index=True)
 
     # Identity
-    legislation_name: str = Field(default="")
+    title: str = Field(default="")
     jurisdiction:     str = Field(default="", index=True)
     jurisdiction_key: str = Field(default="", index=True)
 
     # Normalized universal legislation identifier
-    act_number: str = Field(default="", index=True)
-    act_label:  str = Field(default="")
+    document_id: str = Field(default="", index=True)
+    document_label:  str = Field(default="")
 
     # Raw as-extracted strings (kept for dedup + backward compat)
-    legislation_number:      str = Field(default="")
-    full_legislation_number: str = Field(default="")
-    legislation_version:     str = Field(default="")
-    legislation_effective_date: str = Field(default="", index=True)
+    document_number:      str = Field(default="")
+    full_document_id: str = Field(default="")
+    version:     str = Field(default="")
+    effective_date: str = Field(default="", index=True)
 
     # Substance
-    legislation_type:            str = Field(default="")
-    legislation_summary:         str = Field(default="", sa_type=Text)
-    legislation_country:         str = Field(default="")
-    legislation_legal_references: str = Field(default="", sa_type=Text)
-    legislation_key_sections:    str = Field(default="", sa_type=Text)
-    legislation_key_points:      str = Field(default="", sa_type=Text)
-    legislation_keywords:        str = Field(default="", sa_type=Text)
-    legislation_key_phrases:     str = Field(default="", sa_type=Text)
+    document_subtype:            str = Field(default="")
+    summary:         str = Field(default="", sa_type=Text)
+    country:         str = Field(default="")
+    related_documents: str = Field(default="", sa_type=Text)
+    key_sections:    str = Field(default="", sa_type=Text)
+    key_points:      str = Field(default="", sa_type=Text)
+    keywords:        str = Field(default="", sa_type=Text)
+    key_phrases:     str = Field(default="", sa_type=Text)
 
     # Storage / audit
     file_url:      str | None = Field(default=None)
@@ -259,18 +249,17 @@ class BaseLegisMetadata(SQLModel, table=False):
     ingest_error:  str | None = Field(default=None)
 
 
-class CACaseMetadata(BaseCaseMetadata, table=True):
-    __tablename__ = "ca_case_metadata"
+class CAGuidelineMetadata(BaseGuidelineMetadata, table=True):
+    __tablename__ = "ca_guideline_metadata"
     # Province / territory
     province:              str = Field(default="", index=True)
     # Proceeding language: en | fr | bilingual
-    language_of_proceeding: str = Field(default="")
+    language: str = Field(default="")
 
 
-class CALegisMetadata(BaseLegisMetadata, table=True):
-    __tablename__ = "ca_legis_metadata"
+class CAFactsheetMetadata(BaseFactsheetMetadata, table=True):
+    __tablename__ = "ca_factsheet_metadata"
     # Revised Statutes reference e.g. "RSC 1985 c. C-46"
-    rsc_reference: str = Field(default="")
     # Federal or provincial
     jurisdiction_level: str = Field(default="")
     province:           str = Field(default="")
@@ -798,27 +787,27 @@ def _chunks_with_highlights(
     return chunks
 
 
-def _split_cases_recursive_only(canonical: str) -> list[str]:
-    """Faster cases strategy: recursive splitting without embedding-based semantics."""
+def _split_guidelines_recursive_only(canonical: str) -> list[str]:
+    """Faster guidelines strategy: recursive splitting without embedding-based semantics."""
     recursive_splitter = RecursiveCharacterTextSplitter(
-        chunk_size=Config.CHUNK_MAX_CHARS_CASES,
+        chunk_size=Config.CHUNK_MAX_CHARS_GUIDELINES,
         chunk_overlap=Config.CHUNK_OVERLAP,
     )
     return recursive_splitter.split_text(canonical)
 
 
-def _split_cases_semantic_recursive(canonical: str, embeddings_model) -> list[str]:
-    """Cases strategy: semantic chunking with a recursive guardrail."""
+def _split_guidelines_semantic_recursive(canonical: str, embeddings_model) -> list[str]:
+    """Guidelines strategy: semantic chunking with a recursive guardrail."""
     if not Config.USE_SEMANTIC_CHUNKING:
-        return _split_cases_recursive_only(canonical)
+        return _split_guidelines_recursive_only(canonical)
 
     semantic_splitter = SemanticChunker(embeddings_model, breakpoint_threshold_type="percentile")
     recursive_guardrail = RecursiveCharacterTextSplitter(
-        chunk_size=Config.CHUNK_MAX_CHARS_CASES,
+        chunk_size=Config.CHUNK_MAX_CHARS_GUIDELINES,
         chunk_overlap=Config.CHUNK_OVERLAP,
     )
 
-    guard_chars = Config.CASES_SEMANTIC_GUARD_CHARS
+    guard_chars = Config.GUIDELINES_SEMANTIC_GUARD_CHARS
     final_chunks: list[str] = []
     for doc in semantic_splitter.create_documents([canonical]):
         if len(doc.page_content) > guard_chars:
@@ -852,16 +841,16 @@ def build_plain_text_chunks(
     ]
 
 
-def build_case_chunks(document: ExtractedDocument, embeddings_model) -> list[ElementChunk]:
-    """Cases ingest: semantic + recursive on coordinate-aligned text, with highlight mapping."""
+def build_guideline_chunks(document: ExtractedDocument, embeddings_model) -> list[ElementChunk]:
+    """Guidelines ingest: semantic + recursive on coordinate-aligned text, with highlight mapping."""
     if not document.elements:
-        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_CASES)
+        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_GUIDELINES)
 
     canonical, element_spans = build_canonical_text_and_spans(document.elements)
     if not canonical.strip():
         return []
 
-    chunk_texts = _split_cases_semantic_recursive(canonical, embeddings_model)
+    chunk_texts = _split_guidelines_semantic_recursive(canonical, embeddings_model)
     return _chunks_with_highlights(
         canonical,
         element_spans,
@@ -1079,53 +1068,45 @@ Rules:
 
 JSON Output Structure:
 {
-  "case_number": "",
-  "case_name": "",
-  "case_citation": "",
-  "case_court": "",
-  "case_jurisdiction": "",
-  "case_country": "",
-  "case_type": "",
-  "case_decision_date": "",
-  "case_submission_dates": [],
-  "case_petitioner_name": "",
-  "case_petitioner_role": "",
-  "case_respondent_name": "",
-  "case_respondent_role": "",
-  "case_summary": "",
-  "case_legal_references": "",
-  "case_successful_party": "",
-  "case_costs_order": "",
-  "case_reasons_for_deviation": [],
-  "case_key_issues": "",
-  "case_key_points": "",
-  "case_keywords": "",
-  "case_key_phrases": ""
+  "document_id": "",
+  "title": "",
+  "citation": "",
+  "issuing_agency": "",
+  "jurisdiction": "",
+  "country": "",
+  "document_subtype": "",
+  "publication_date": "",
+  "revision_dates": [],
+  "topic": "",
+  "audience": "",
+  "secondary_topic": "",
+  "summary": "",
+  "related_documents": "",
+  "key_issues": "",
+  "key_points": "",
+  "keywords": "",
+  "key_phrases": ""
 }
 
 Field Guidance (map health fields into this schema):
-- case_number: Guideline / protocol / circular ID if present (e.g. "EPI-2023-01"). Else "".
-- case_name: Official document title.
-- case_citation: Short citation or series label if printed; else "".
-- case_court: Issuing agency (e.g. "Ministry of National Health Services", "PHAC", "EPI Canada").
-- case_jurisdiction: Always "Canada".
-- case_country: Always "Canada".
-- case_type: Document subtype (e.g. "clinical guideline", "immunization protocol", "SOP").
-- case_decision_date: Publication or effective date in YYYY-MM-DD when available.
-- case_submission_dates: Related revision / update dates if listed; else [].
-- case_petitioner_name: Primary topic or disease focus (e.g. "Measles", "Dengue").
-- case_petitioner_role: Audience (e.g. "clinicians", "public", "programme managers").
-- case_respondent_name: Secondary topic if any; else "".
-- case_respondent_role: "".
-- case_summary: Neutral 3-5 sentence overview of purpose and scope.
-- case_legal_references: Related guidelines, WHO docs, or circulars cited, comma-separated.
-- case_successful_party: "".
-- case_costs_order: "".
-- case_reasons_for_deviation: [].
-- case_key_issues: Core questions the guideline addresses.
-- case_key_points: Key recommendations / action points.
-- case_keywords: Topic keywords, comma-separated.
-- case_key_phrases: Short phrases capturing programmatic hooks, comma-separated.
+- document_id: Guideline / protocol / circular ID if present (e.g. "EPI-2023-01"). Else "".
+- title: Official document title.
+- citation: Short citation or series label if printed; else "".
+- issuing_agency: Issuing agency (e.g. "Ministry of National Health Services", "PHAC", "EPI Canada").
+- jurisdiction: Always "Canada".
+- country: Always "Canada".
+- document_subtype: Document subtype (e.g. "clinical guideline", "immunization protocol", "SOP").
+- publication_date: Publication or effective date in YYYY-MM-DD when available.
+- revision_dates: Related revision / update dates if listed; else [].
+- topic: Primary topic or disease focus (e.g. "Measles", "Dengue").
+- audience: Audience (e.g. "clinicians", "public", "programme managers").
+- secondary_topic: Secondary topic if any; else "".
+- summary: Neutral 3-5 sentence overview of purpose and scope.
+- related_documents: Related guidelines, WHO docs, or circulars cited, comma-separated.
+- key_issues: Core questions the guideline addresses.
+- key_points: Key recommendations / action points.
+- keywords: Topic keywords, comma-separated.
+- key_phrases: Short phrases capturing programmatic hooks, comma-separated.
 
 Document:
 \"\"\"{document_text}\"\"\"
@@ -1195,7 +1176,7 @@ def _already_ingested(file_hash: str) -> bool:
         return False
     with Session(engine) as session:
         row = session.exec(
-            select(CACaseMetadata).where(CACaseMetadata.file_hash == file_hash)
+            select(CAGuidelineMetadata).where(CAGuidelineMetadata.file_hash == file_hash)
         ).first()
         return row is not None
 
@@ -1245,43 +1226,39 @@ def _ensure_qdrant_collection() -> None:
     )
 
 
-def _save_case_metadata(
+def _save_guideline_metadata(
     *,
     file_hash: str,
     file_name: str,
     file_url: str | None,
     meta: dict[str, Any],
 ) -> int:
-    case_name = meta.get("case_name", "Unknown Guideline")
-    row = CACaseMetadata(
+    title = meta.get("title", "Unknown Guideline")
+    row = CAGuidelineMetadata(
         file_name=file_name,
         file_hash=file_hash,
-        case_name=case_name,
+        title=title,
         jurisdiction=Config.CA_JURISDICTION,
         jurisdiction_key=Config.CA_JURISDICTION_KEY,
-        case_number=meta.get("case_number", ""),
-        case_citation=meta.get("case_citation", ""),
-        case_court=meta.get("case_court", ""),
-        case_country=meta.get("case_country", "") or "Canada",
-        case_type=meta.get("case_type", ""),
-        case_decision_date=meta.get("case_decision_date", ""),
-        case_year=_parse_year(meta.get("case_decision_date", "")),
-        case_petitioner_name=meta.get("case_petitioner_name", ""),
-        case_petitioner_role=meta.get("case_petitioner_role", ""),
-        case_respondent_name=meta.get("case_respondent_name", ""),
-        case_respondent_role=meta.get("case_respondent_role", ""),
-        case_submission_dates=_to_csv(meta.get("case_submission_dates")),
-        case_summary=meta.get("case_summary", ""),
-        case_legal_references=meta.get("case_legal_references", ""),
-        case_successful_party=meta.get("case_successful_party", ""),
-        case_costs_order=meta.get("case_costs_order", ""),
-        case_reasons_for_deviation=_to_csv(meta.get("case_reasons_for_deviation")),
-        case_key_issues=meta.get("case_key_issues", ""),
-        case_key_points=meta.get("case_key_points", ""),
-        case_keywords=_to_csv(meta.get("case_keywords")),
-        case_key_phrases=_to_csv(meta.get("case_key_phrases")),
-        province=meta.get("case_jurisdiction", ""),
-        language_of_proceeding="",
+        document_id=meta.get("document_id", ""),
+        citation=meta.get("citation", ""),
+        issuing_agency=meta.get("issuing_agency", ""),
+        country=meta.get("country", "") or "Canada",
+        document_subtype=meta.get("document_subtype", ""),
+        publication_date=meta.get("publication_date", ""),
+        year=_parse_year(meta.get("publication_date", "")),
+        topic=meta.get("topic", ""),
+        audience=meta.get("audience", ""),
+        secondary_topic=meta.get("secondary_topic", ""),
+        revision_dates=_to_csv(meta.get("revision_dates")),
+        summary=meta.get("summary", ""),
+        related_documents=meta.get("related_documents", ""),
+        key_issues=meta.get("key_issues", ""),
+        key_points=meta.get("key_points", ""),
+        keywords=_to_csv(meta.get("keywords")),
+        key_phrases=_to_csv(meta.get("key_phrases")),
+        province=meta.get("jurisdiction", ""),
+        language="",
         file_url=file_url,
         ingest_status="success",
     )
@@ -1328,7 +1305,7 @@ def ingest_guideline(document: ExtractedDocument) -> IngestOutcome:
         )
 
     with _embed_lock, _stage_timer("chunking", file_name):
-        element_chunks = build_case_chunks(document, embeddings)
+        element_chunks = build_guideline_chunks(document, embeddings)
     if not element_chunks:
         return IngestOutcome(status="skipped", file_name=file_name, reason="no_chunks")
 
@@ -1357,7 +1334,7 @@ def ingest_guideline(document: ExtractedDocument) -> IngestOutcome:
         meta = _parse_json_response(resp.text or "")
     except Exception as e:
         logging.warning(f"Failed to parse Gemini metadata for {file_name}: {e}")
-        meta = {"case_name": "Unknown Guideline"}
+        meta = {"title": "Unknown Guideline"}
 
     with _stage_timer("s3_upload", file_name):
         file_url = store_pdf(file_path, file_name)
@@ -1387,8 +1364,8 @@ def ingest_guideline(document: ExtractedDocument) -> IngestOutcome:
             detail=str(e),
         )
 
-    case_name = meta.get("case_name", "Unknown Guideline")
-    db_id = _save_case_metadata(
+    title = meta.get("title", "Unknown Guideline")
+    db_id = _save_guideline_metadata(
         file_hash=file_hash,
         file_name=file_name,
         file_url=file_url,
@@ -1412,13 +1389,13 @@ def ingest_guideline(document: ExtractedDocument) -> IngestOutcome:
                     "doc_type": "Guideline",
                     "jurisdiction": Config.CA_JURISDICTION,
                     "jurisdiction_key": Config.CA_JURISDICTION_KEY,
-                    "doc_name": case_name,
+                    "doc_name": title,
                     "parent_id": parent_id,
                     "chunk_index": i,
-                    "case_number": meta.get("case_number", ""),
-                    "case_court": meta.get("case_court", ""),
-                    "case_type": meta.get("case_type", ""),
-                    "province": meta.get("case_jurisdiction", ""),
+                    "document_id": meta.get("document_id", ""),
+                    "issuing_agency": meta.get("issuing_agency", ""),
+                    "document_subtype": meta.get("document_subtype", ""),
+                    "province": meta.get("jurisdiction", ""),
                     "file_name": file_name,
                     "file_url": file_url,
                     "source_type": document.source_type,
@@ -1435,12 +1412,12 @@ def ingest_guideline(document: ExtractedDocument) -> IngestOutcome:
 
     ingest_latency_ms = (time.perf_counter() - ingest_start) * 1000
     logging.info(
-        "Successfully ingested case: %s with %s chunks.",
-        case_name,
+        "Successfully ingested guideline: %s with %s chunks.",
+        title,
         len(points),
     )
     logging.info(
-        "Ingestion latency (case): file=%s latency_ms=%.2f",
+        "Ingestion latency (guideline): file=%s latency_ms=%.2f",
         file_name,
         ingest_latency_ms,
     )
@@ -1454,7 +1431,7 @@ def main():
         logging.error(f"Input folder not found: {Config.CA_INPUT_FOLDER}")
         return
 
-    checkpoint = CheckpointStore(Config.CA_CASES_CHECKPOINT_FILE)
+    checkpoint = CheckpointStore(Config.CA_GUIDELINES_CHECKPOINT_FILE)
     checkpoint.load()
     stats: Counter = Counter()
 
@@ -1542,7 +1519,7 @@ def main():
     _print_ingest_summary(
         "Cases ingestion summary",
         dict(stats),
-        Config.CA_CASES_CHECKPOINT_FILE,
+        Config.CA_GUIDELINES_CHECKPOINT_FILE,
     )
 
 

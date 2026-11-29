@@ -136,7 +136,7 @@ log = logging.getLogger(__name__)
 
 
 # =============================================================================
-# POSTGRES MODEL  (WHO Global: who_legis_metadata — merge-ready schema)
+# POSTGRES MODEL  (WHO Global: who_legis_metadata — health schema)
 # Table name and columns match retrieval/models.py.
 # =============================================================================
 _db_pool_size = max(5, Config.INGEST_WORKERS)
@@ -149,51 +149,44 @@ engine = create_engine(
 )
 
 
-class BaseLegisMetadata(SQLModel, table=False):
-    """Shared schema for every jurisdiction's legislation table."""
+class BaseFactsheetMetadata(SQLModel, table=False):
+    """Shared schema for every scope's factsheet table."""
 
-    id: int | None = Field(
-        default=None,
-        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
-    )
+    id: int | None = Field(default=None, primary_key=True, sa_type=BigInteger)
     file_name: str = Field(default="", index=True)
     file_hash: str = Field(default="", index=True)
 
-    legislation_name: str = Field(default="")
+    title: str = Field(default="")
     jurisdiction: str = Field(default="", index=True)
     jurisdiction_key: str = Field(default="", index=True)
 
-    act_number: str = Field(default="", index=True)
-    act_label: str = Field(default="")
-    legislation_number: str = Field(default="")
-    full_legislation_number: str = Field(default="")
-    legislation_version: str = Field(default="")
-    legislation_effective_date: str = Field(default="", index=True)
+    document_id: str = Field(default="", index=True)
+    document_label: str = Field(default="")
+    document_number: str = Field(default="")
+    full_document_id: str = Field(default="")
+    version: str = Field(default="")
+    effective_date: str = Field(default="", index=True)
 
-    legislation_type: str = Field(default="")
-    legislation_summary: str = Field(default="", sa_type=Text)
-    legislation_country: str = Field(default="")
-    legislation_legal_references: str = Field(default="", sa_type=Text)
-    legislation_key_sections: str = Field(default="", sa_type=Text)
-    legislation_key_points: str = Field(default="", sa_type=Text)
-    legislation_keywords: str = Field(default="", sa_type=Text)
-    legislation_key_phrases: str = Field(default="", sa_type=Text)
+    document_subtype: str = Field(default="")
+    summary: str = Field(default="", sa_type=Text)
+    country: str = Field(default="")
+    related_documents: str = Field(default="", sa_type=Text)
+    key_sections: str = Field(default="", sa_type=Text)
+    key_points: str = Field(default="", sa_type=Text)
+    keywords: str = Field(default="", sa_type=Text)
+    key_phrases: str = Field(default="", sa_type=Text)
 
     file_url: str | None = Field(default=None)
     ingest_status: str = Field(default="success")
     ingest_error: str | None = Field(default=None)
 
 
-class WHOFactsheetMetadata(BaseLegisMetadata, table=True):
+class WHOFactsheetMetadata(BaseFactsheetMetadata, table=True):
     __tablename__ = "who_factsheet_metadata"
-    # Canada-only (empty for WHO Global; kept for server-side merge)
-    rsc_reference: str = Field(default="")
+    # Optional regional field
     jurisdiction_level: str = Field(default="")
     province: str = Field(default="")
-    # Hong Kong-only (empty for WHO Global; kept for server-side merge)
-    cap_number: str = Field(default="", index=True)
-    cap_label: str = Field(default="")
-    cap_type: str = Field(default="")
+    # Optional legacy field
 
 
 def ensure_database_exists(database_url: str | None = None) -> None:
@@ -432,10 +425,10 @@ def _chunks_with_highlights(
     return chunks
 
 
-def _split_legislation_recursive(canonical: str) -> list[str]:
-    """Legislation strategy: recursive structure splitter."""
+def _split_factsheets_recursive(canonical: str) -> list[str]:
+    """Factsheet strategy: recursive structure splitter."""
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=Config.CHUNK_MAX_CHARS_LEGIS,
+        chunk_size=Config.CHUNK_MAX_CHARS_FACTSHEETS,
         chunk_overlap=Config.CHUNK_OVERLAP,
         separators=["\nSection ", "\nArticle ", "\n\n", ". "],
     )
@@ -465,16 +458,16 @@ def build_plain_text_chunks(
     ]
 
 
-def build_legislation_chunks(document: ExtractedDocument) -> list[ElementChunk]:
-    """Legislation ingest: recursive splitter on coordinate-aligned text, with highlight mapping."""
+def build_factsheet_chunks(document: ExtractedDocument) -> list[ElementChunk]:
+    """Factsheets ingest: recursive splitter on coordinate-aligned text, with highlight mapping."""
     if not document.elements:
-        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_LEGIS)
+        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_FACTSHEETS)
 
     canonical, element_spans = build_canonical_text_and_spans(document.elements)
     if not canonical.strip():
         return []
 
-    chunk_texts = _split_legislation_recursive(canonical)
+    chunk_texts = _split_factsheets_recursive(canonical)
     return _chunks_with_highlights(
         canonical,
         element_spans,
@@ -547,7 +540,7 @@ def _get_s3_client():
 
 def store_pdf(source_path: str, file_name: str) -> str | None:
     """
-    Upload a PDF to s3://{S3_BUCKET}/{WHO_LEGIS_S3_FOLDER_PATH}/{file_name}.
+    Upload a PDF to s3://{S3_BUCKET}/{WHO_FACTSHEET_S3_FOLDER_PATH}/{file_name}.
     Returns an https URL for the object, or None if upload is disabled/fails.
     """
     if not source_path or not os.path.isfile(source_path):
@@ -560,7 +553,7 @@ def store_pdf(source_path: str, file_name: str) -> str | None:
         return None
 
     s3_file_name = os.path.basename(file_name)
-    object_key = f"{Config.WHO_LEGIS_S3_FOLDER_PATH.rstrip('/')}/{s3_file_name}"
+    object_key = f"{Config.WHO_FACTSHEET_S3_FOLDER_PATH.rstrip('/')}/{s3_file_name}"
     try:
         client.upload_file(source_path, Config.S3_BUCKET, object_key)
     except Exception as exc:
@@ -688,39 +681,39 @@ Rules:
 
 JSON Output Structure:
 {
-  "legislation_name": "",
-  "legislation_number": "",
-  "full_legislation_number": "",
-  "act_number": "",
-  "act_label": "",
-  "legislation_version": "",
-  "legislation_effective_date": "",
-  "legislation_type": "",
-  "legislation_summary": "",
-  "legislation_country": "",
-  "legislation_legal_references": "",
-  "legislation_key_sections": "",
-  "legislation_key_points": "",
-  "legislation_keywords": "",
-  "legislation_key_phrases": ""
+  "title": "",
+  "document_number": "",
+  "full_document_id": "",
+  "document_id": "",
+  "document_label": "",
+  "version": "",
+  "effective_date": "",
+  "document_subtype": "",
+  "summary": "",
+  "country": "",
+  "related_documents": "",
+  "key_sections": "",
+  "key_points": "",
+  "keywords": "",
+  "key_phrases": ""
 }
 
 Field Guidance (map health fields into this schema):
-- legislation_name: Official factsheet / advisory title.
-- legislation_number: Document ID / circular number if present.
-- full_legislation_number: Expanded ID string if present.
-- act_number: Short ID code for filtering.
-- act_label: Short label (e.g. "Dengue advisory 2024").
-- legislation_version: Version / revision if printed.
-- legislation_effective_date: Publication date YYYY-MM-DD when available.
-- legislation_type: "factsheet" | "advisory" | "schedule" | "public notice".
-- legislation_summary: Neutral 2-4 sentence summary.
-- legislation_country: Always "WHO Global".
-- legislation_legal_references: Related documents cited.
-- legislation_key_sections: Key headings / sections.
-- legislation_key_points: Main public actions / precautions.
-- legislation_keywords: Comma-separated keywords.
-- legislation_key_phrases: Short phrase hooks.
+- title: Official factsheet / advisory title.
+- document_number: Document ID / circular number if present.
+- full_document_id: Expanded ID string if present.
+- document_id: Short ID code for filtering.
+- document_label: Short label (e.g. "Dengue advisory 2024").
+- version: Version / revision if printed.
+- effective_date: Publication date YYYY-MM-DD when available.
+- document_subtype: "factsheet" | "advisory" | "schedule" | "public notice".
+- summary: Neutral 2-4 sentence summary.
+- country: Always "WHO Global".
+- related_documents: Related documents cited.
+- key_sections: Key headings / sections.
+- key_points: Main public actions / precautions.
+- keywords: Comma-separated keywords.
+- key_phrases: Short phrase hooks.
 
 Document:
 \"\"\"{document_text}\"\"\"
@@ -764,8 +757,8 @@ def _to_csv(value: Any) -> str:
     return ""
 
 
-def _extract_act_number(*values: str | None) -> str:
-    """Extract a normalized Act/Ordinance number token from metadata/filename/text."""
+def _extract_document_id(*values: str | None) -> str:
+    """Extract a normalized Document number token from metadata/filename/text."""
     patterns = [
         re.compile(
             r"\b(?:act|ordinance|ord\.?|order)\s*(?:no\.?\s*)?"
@@ -802,47 +795,47 @@ def _normalize_identity(value: str | None) -> str:
 
 def _already_ingested_by_identity(
     *,
-    legislation_name: str,
-    legislation_number: str,
-    full_legislation_number: str,
-    act_number: str,
-    legislation_version: str,
+    title: str,
+    document_number: str,
+    full_document_id: str,
+    document_id: str,
+    version: str,
 ) -> bool:
     """Detect logical duplicates even when uploaded file names differ.
 
     Always require the legislation title plus at least one numbering field.
     """
-    norm_name = _normalize_identity(legislation_name)
-    norm_legislation_number = _normalize_identity(legislation_number)
-    norm_full_legislation_number = _normalize_identity(full_legislation_number)
-    norm_version = _normalize_identity(legislation_version)
-    act_number_norm = _normalize_identity(act_number)
+    norm_name = _normalize_identity(title)
+    norm_document_number = _normalize_identity(document_number)
+    norm_full_document_id = _normalize_identity(full_document_id)
+    norm_version = _normalize_identity(version)
+    document_id_norm = _normalize_identity(document_id)
 
     if norm_name in ("", "unknown legislation"):
         return False
 
     with Session(engine) as session:
         conditions = [WHOFactsheetMetadata.jurisdiction == Config.WHO_JURISDICTION]
-        name_match = func.lower(WHOFactsheetMetadata.legislation_name) == norm_name
+        name_match = func.lower(WHOFactsheetMetadata.title) == norm_name
         identity_filters = []
-        if norm_full_legislation_number:
+        if norm_full_document_id:
             identity_filters.append(
                 and_(
-                    WHOFactsheetMetadata.full_legislation_number == full_legislation_number.strip(),
+                    WHOFactsheetMetadata.full_document_id == full_document_id.strip(),
                     name_match,
                 )
             )
-        if act_number_norm:
+        if document_id_norm:
             identity_filters.append(
                 and_(
-                    func.lower(WHOFactsheetMetadata.act_number) == act_number_norm,
+                    func.lower(WHOFactsheetMetadata.document_id) == document_id_norm,
                     name_match,
                 )
             )
-        if norm_legislation_number:
+        if norm_document_number:
             identity_filters.append(
                 and_(
-                    WHOFactsheetMetadata.legislation_number == legislation_number.strip(),
+                    WHOFactsheetMetadata.document_number == document_number.strip(),
                     name_match,
                 )
             )
@@ -850,7 +843,7 @@ def _already_ingested_by_identity(
             return False
         stmt = select(WHOFactsheetMetadata).where(*conditions, or_(*identity_filters))
         if norm_version:
-            stmt = stmt.where(WHOFactsheetMetadata.legislation_version == legislation_version.strip())
+            stmt = stmt.where(WHOFactsheetMetadata.version == version.strip())
         row = session.exec(stmt).first()
         return row is not None
 
@@ -900,47 +893,43 @@ def _ensure_qdrant_collection() -> None:
     )
 
 
-def _save_legislation_metadata(
+def _save_factsheet_metadata(
     *,
     file_hash: str,
     file_name: str,
     file_url: str | None,
-    legislation_name: str,
-    legislation_number: str,
-    full_legislation_number: str,
-    legislation_version: str,
-    act_number: str,
-    act_label: str,
+    title: str,
+    document_number: str,
+    full_document_id: str,
+    version: str,
+    document_id: str,
+    document_label: str,
     meta: dict[str, Any],
 ) -> int:
     row = WHOFactsheetMetadata(
         file_name=file_name,
         file_hash=file_hash,
-        legislation_name=legislation_name,
+        title=title,
         jurisdiction=Config.WHO_JURISDICTION,
         jurisdiction_key=Config.WHO_JURISDICTION_KEY,
-        act_number=act_number,
-        act_label=act_label,
-        legislation_number=legislation_number,
-        full_legislation_number=full_legislation_number,
-        legislation_version=legislation_version,
-        legislation_type=_to_csv(meta.get("legislation_type")),
-        legislation_summary=_to_csv(meta.get("legislation_summary")),
-        legislation_country=_to_csv(meta.get("legislation_country")) or "WHO Global",
-        legislation_legal_references=_to_csv(meta.get("legislation_legal_references")),
-        legislation_key_sections="",
-        legislation_key_points=_to_csv(meta.get("legislation_key_points")),
-        legislation_keywords=_to_csv(meta.get("legislation_keywords")),
-        legislation_key_phrases=_to_csv(meta.get("legislation_key_phrases")),
+        document_id=document_id,
+        document_label=document_label,
+        document_number=document_number,
+        full_document_id=full_document_id,
+        version=version,
+        document_subtype=_to_csv(meta.get("document_subtype")),
+        summary=_to_csv(meta.get("summary")),
+        country=_to_csv(meta.get("country")) or "WHO Global",
+        related_documents=_to_csv(meta.get("related_documents")),
+        key_sections="",
+        key_points=_to_csv(meta.get("key_points")),
+        keywords=_to_csv(meta.get("keywords")),
+        key_phrases=_to_csv(meta.get("key_phrases")),
         file_url=file_url,
         ingest_status="success",
-        # Merge-ready foreign columns (always empty for WHO Global)
-        rsc_reference="",
+        # Regional fields
         jurisdiction_level="",
         province="",
-        cap_number="",
-        cap_label="",
-        cap_type="",
     )
     with Session(engine) as session:
         session.add(row)
@@ -952,7 +941,7 @@ def _save_legislation_metadata(
         return row.id
 
 
-def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcome:
+def ingest_factsheet(document: ExtractedDocument, sheet_name=None) -> IngestOutcome:
     """
     Ingests a WHO Global legislation document using recursive chunking with highlight
     metadata. All chunks go to the single WHO Global collection with doc_type="Factsheet".
@@ -984,7 +973,7 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
             detail=detail,
         )
 
-    element_chunks = build_legislation_chunks(document)
+    element_chunks = build_factsheet_chunks(document)
     if not element_chunks:
         return IngestOutcome(status="skipped", file_name=file_name, reason="no_chunks")
 
@@ -1012,35 +1001,35 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
         )
         meta = _parse_json_response(resp.text or "")
     except Exception as e:
-        logging.warning(f"Legislation metadata extraction failed for {file_name}: {e}")
-        meta = {"legislation_name": law_name or "Unknown Factsheet"}
+        logging.warning(f"Factsheet metadata extraction failed for {file_name}: {e}")
+        meta = {"title": sheet_name or "Unknown Factsheet"}
 
-    act_number = _extract_act_number(
-        meta.get("legislation_number", ""),
-        meta.get("full_legislation_number", ""),
+    document_id = _extract_document_id(
+        meta.get("document_number", ""),
+        meta.get("full_document_id", ""),
         file_name,
         text_content[:8000],
     )
-    act_label = meta.get("legislation_number", "") or (
-        f"Act/Ordinance {act_number}" if act_number else ""
+    document_label = meta.get("document_number", "") or (
+        f"Document {document_id}" if document_id else ""
     )
-    legislation_name = meta.get("legislation_name") or law_name or "Unknown Factsheet"
-    legislation_number = meta.get("legislation_number", "")
-    full_legislation_number = meta.get("full_legislation_number", "")
-    legislation_version = meta.get("legislation_version", "")
+    title = meta.get("title") or sheet_name or "Unknown Factsheet"
+    document_number = meta.get("document_number", "")
+    full_document_id = meta.get("full_document_id", "")
+    version = meta.get("version", "")
 
     if _already_ingested_by_identity(
-        legislation_name=legislation_name,
-        legislation_number=legislation_number,
-        full_legislation_number=full_legislation_number,
-        act_number=act_number,
-        legislation_version=legislation_version,
+        title=title,
+        document_number=document_number,
+        full_document_id=full_document_id,
+        document_id=document_id,
+        version=version,
     ):
         return IngestOutcome(
             status="skipped",
             file_name=file_name,
             reason="already_ingested_by_identity",
-            detail=f"name={legislation_name}, act={act_number}",
+            detail=f"name={title}, act={document_id}",
         )
 
     file_url = store_pdf(file_path, file_name)
@@ -1070,16 +1059,16 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
             detail=str(e),
         )
 
-    db_id = _save_legislation_metadata(
+    db_id = _save_factsheet_metadata(
         file_hash=file_hash,
         file_name=file_name,
         file_url=file_url,
-        legislation_name=legislation_name,
-        legislation_number=legislation_number,
-        full_legislation_number=full_legislation_number,
-        legislation_version=legislation_version,
-        act_number=act_number,
-        act_label=act_label,
+        title=title,
+        document_number=document_number,
+        full_document_id=full_document_id,
+        version=version,
+        document_id=document_id,
+        document_label=document_label,
         meta=meta,
     )
     parent_id = str(db_id)
@@ -1100,14 +1089,14 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
                     "doc_type": "Factsheet",
                     "jurisdiction": Config.WHO_JURISDICTION,
                     "jurisdiction_key": Config.WHO_JURISDICTION_KEY,
-                    "doc_name": legislation_name,
+                    "doc_name": title,
                     "file_name": file_name,
                     "parent_id": parent_id,
                     "chunk_index": i,
-                    "legislation_number": legislation_number,
-                    "act_number": act_number,
-                    "act_label": act_label,
-                    "legislation_type": meta.get("legislation_type", ""),
+                    "document_number": document_number,
+                    "document_id": document_id,
+                    "document_label": document_label,
+                    "document_subtype": meta.get("document_subtype", ""),
                     "file_url": file_url,
                     "source_type": document.source_type,
                     "highlights": chunk.highlights,
@@ -1124,7 +1113,7 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
     ingest_latency_ms = (time.perf_counter() - ingest_start) * 1000
     logging.info(
         "Successfully ingested legislation: %s with %s chunks.",
-        legislation_name,
+        title,
         len(points),
     )
     logging.info(
@@ -1139,10 +1128,10 @@ def main():
     init_db()
     _ensure_qdrant_collection()
     if not os.path.isdir(Config.WHO_LEGISLATION_INPUT_FOLDER):
-        logging.error(f"Legislation input folder not found: {Config.WHO_LEGISLATION_INPUT_FOLDER}")
+        logging.error(f"Factsheet input folder not found: {Config.WHO_LEGISLATION_INPUT_FOLDER}")
         return
 
-    checkpoint = CheckpointStore(Config.WHO_LEGIS_CHECKPOINT_FILE)
+    checkpoint = CheckpointStore(Config.WHO_FACTSHEETS_CHECKPOINT_FILE)
     checkpoint.load()
     stats: Counter = Counter()
 
@@ -1232,7 +1221,7 @@ def main():
     _print_ingest_summary(
         "PK factsheet ingestion summary",
         dict(stats),
-        Config.WHO_LEGIS_CHECKPOINT_FILE,
+        Config.WHO_FACTSHEETS_CHECKPOINT_FILE,
     )
 
 

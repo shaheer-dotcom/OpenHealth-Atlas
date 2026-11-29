@@ -1,4 +1,4 @@
-"""Print chunk counts by doc_type (Case / Legislation)."""
+"""Print chunk counts by doc_type (Guideline / Factsheet)."""
 
 from __future__ import annotations
 
@@ -34,12 +34,12 @@ def count_for(client: QdrantClient, doc_type: str) -> int:
 
 def main() -> None:
     client = make_qdrant_client()
-    cases = count_for(client, "Case")
-    legis = count_for(client, "Legislation")
+    guidelines = count_for(client, "Guideline")
+    factsheets = count_for(client, "Factsheet")
     print(f"Collection: {Config.QDRANT_CANADA_COLLECTION}")
-    print(f"Case chunks: {cases}")
-    print(f"Legislation chunks: {legis}")
-    print(f"Total (Case + Legislation): {cases + legis}")
+    print(f"Guideline chunks: {guidelines}")
+    print(f"Factsheet chunks: {factsheets}")
+    print(f"Total (Guideline + Factsheet): {guidelines + factsheets}")
 
 
 if __name__ == "__main__":

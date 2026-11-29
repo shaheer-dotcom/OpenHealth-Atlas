@@ -96,7 +96,7 @@ Use `Factsheet` for advisories. Collection names should match the three scopes a
 
 ```text
 api.py                   # FastAPI server, chat SSE, document & eval routes
-retriever.py             # Retrieval + answer pipeline
+retriever.py             # HealthRetriever pipeline (guidelines + factsheets)
 jurisdiction_registry.py # Pakistan / Canada / WHO Global configs
 structured_query.py      # PostgreSQL metadata lookups
 middleware.py            # Scope context helpers

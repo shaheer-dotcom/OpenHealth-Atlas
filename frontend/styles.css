@@ -629,7 +629,7 @@ body {
 .input-bar input::placeholder { color: var(--text-muted); }
 .input-bar input:disabled { opacity: 0.5; }
 
-#jurisdiction-select {
+#scope-select {
   border: 1px solid var(--glass-border);
   border-radius: 1rem;
   color: var(--text-primary);
@@ -647,14 +647,14 @@ body {
   background-repeat: no-repeat;
   background-position: right 0.55rem center;
 }
-[data-theme="dark"] #jurisdiction-select {
+[data-theme="dark"] #scope-select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
-[data-theme="light"] #jurisdiction-select {
+[data-theme="light"] #scope-select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
-#jurisdiction-select:disabled { opacity: 0.5; cursor: not-allowed; }
-#jurisdiction-select option {
+#scope-select:disabled { opacity: 0.5; cursor: not-allowed; }
+#scope-select option {
   background-color: var(--select-option-bg);
   color: var(--select-option-color);
 }
@@ -746,7 +746,7 @@ body {
 
 @media (max-width: 600px) {
   .welcome h1 { font-size: 1.35rem; }
-  #jurisdiction-select { max-width: 110px; font-size: 0.7rem; }
+  #scope-select { max-width: 110px; font-size: 0.7rem; }
   .message.user .bubble { max-width: 92%; }
   :root, [data-theme="dark"], [data-theme="light"] {
     --shell-width: 100%;

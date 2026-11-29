@@ -1,13 +1,13 @@
 """
-Canada document download API — presigned S3 URLs for cases and legislation.
+Canada document download API — presigned S3 URLs for guidelines and factsheets.
 
 Run:
     uvicorn document_api:app --reload --port 8080
 
 Examples:
-    GET /api/canada/cases/download?file_name=2026ONCA1.pdf
-    GET /api/canada/cases/1/download
-    GET /api/canada/cases/1/file          (302 redirect to presigned URL)
+    GET /api/canada/guidelines/download?file_name=example.pdf
+    GET /api/canada/guidelines/1/download
+    GET /api/canada/guidelines/1/file          (302 redirect to presigned URL)
 """
 
 from __future__ import annotations
@@ -79,11 +79,12 @@ engine = create_engine(Config.DATABASE_URL, echo=False)
 _s3_client = None
 
 DEFAULT_EXPIRES = int(os.getenv("S3_PRESIGN_EXPIRES_SECONDS", "3600"))
-LEGIS_TABLE = "ca_legis_metadata"
+GUIDELINE_TABLE = "ca_guideline_metadata"
+FACTSHEET_TABLE = "ca_factsheet_metadata"
 
 app = FastAPI(
     title="Canada Document Download API",
-    description="Generate presigned S3 download links for Canada case and legislation PDFs.",
+    description="Generate presigned S3 download links for Canada guideline and factsheet PDFs.",
 )
 
 
@@ -108,7 +109,11 @@ def object_key_from_file_url(file_url: str) -> str:
         without_scheme = file_url[5:]
         bucket, _, key = without_scheme.partition("/")
         if bucket != Config.S3_BUCKET:
-            log.warning("s3:// URL bucket %s does not match Config.S3_BUCKET %s", bucket, Config.S3_BUCKET)
+            log.warning(
+                "s3:// URL bucket %s does not match Config.S3_BUCKET %s",
+                bucket,
+                Config.S3_BUCKET,
+            )
         return unquote(key)
 
     path = unquote(urlparse(file_url).path).lstrip("/")
@@ -138,7 +143,9 @@ def _download_payload(
     try:
         download_url = presigned_download_url(object_key, expires_in)
     except (RuntimeError, ClientError) as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to generate download URL: {exc}") from exc
+        raise HTTPException(
+            status_code=500, detail=f"Failed to generate download URL: {exc}"
+        ) from exc
 
     return {
         **extra,
@@ -155,64 +162,38 @@ def _resolve_object_key(stored_file_url: str | None, fallback_key: str) -> str:
         try:
             return object_key_from_file_url(stored_file_url)
         except ValueError:
-            log.warning("Invalid stored file_url %r; using fallback key %s", stored_file_url, fallback_key)
+            log.warning(
+                "Invalid stored file_url %r; using fallback key %s",
+                stored_file_url,
+                fallback_key,
+            )
     return fallback_key
 
 
-def _get_case_row_by_id(case_id: int) -> dict[str, Any]:
+def _get_row_by_id(table: str, doc_id: int, label: str) -> dict[str, Any]:
     with Session(engine) as session:
         row = session.execute(
-            text(
-                "SELECT id, file_name, file_url FROM ca_case_metadata WHERE id = :case_id"
-            ),
-            {"case_id": case_id},
+            text(f"SELECT id, file_name, file_url FROM {table} WHERE id = :doc_id"),
+            {"doc_id": doc_id},
         ).mappings().first()
     if not row:
-        raise HTTPException(status_code=404, detail=f"Case not found: id={case_id}")
+        raise HTTPException(status_code=404, detail=f"{label} not found: id={doc_id}")
     return dict(row)
 
 
-def _get_case_row_by_filename(file_name: str) -> dict[str, Any]:
+def _get_row_by_filename(table: str, file_name: str, label: str) -> dict[str, Any]:
     with Session(engine) as session:
         row = session.execute(
             text(
-                "SELECT id, file_name, file_url FROM ca_case_metadata "
-                "WHERE file_name = :file_name ORDER BY id DESC LIMIT 1"
+                f"SELECT id, file_name, file_url FROM {table} "
+                f"WHERE file_name = :file_name ORDER BY id DESC LIMIT 1"
             ),
             {"file_name": file_name},
         ).mappings().first()
     if not row:
-        raise HTTPException(status_code=404, detail=f"Case not found: file_name={file_name}")
-    return dict(row)
-
-
-def _get_legislation_row_by_id(legislation_id: int) -> dict[str, Any]:
-    with Session(engine) as session:
-        row = session.execute(
-            text(
-                f"SELECT id, file_name, file_url "
-                f"FROM {LEGIS_TABLE} WHERE id = :legislation_id"
-            ),
-            {"legislation_id": legislation_id},
-        ).mappings().first()
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Legislation not found: id={legislation_id}")
-    return dict(row)
-
-
-def _get_legislation_row_by_filename(file_name: str) -> dict[str, Any]:
-    with Session(engine) as session:
-        row = session.execute(
-            text(
-                f"SELECT id, file_name, file_url "
-                f"FROM {LEGIS_TABLE} "
-                f"WHERE file_name = :file_name "
-                f"ORDER BY id DESC LIMIT 1"
-            ),
-            {"file_name": file_name},
-        ).mappings().first()
-    if not row:
-        raise HTTPException(status_code=404, detail=f"Legislation not found: file_name={file_name}")
+        raise HTTPException(
+            status_code=404, detail=f"{label} not found: file_name={file_name}"
+        )
     return dict(row)
 
 
@@ -221,12 +202,12 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/canada/cases/{case_id}/download")
-def download_case_by_id(
-    case_id: int,
+@app.get("/api/canada/guidelines/{doc_id}/download")
+def download_guideline_by_id(
+    doc_id: int,
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> dict[str, Any]:
-    row = _get_case_row_by_id(case_id)
+    row = _get_row_by_id(GUIDELINE_TABLE, doc_id, "Guideline")
     file_name = row["file_name"]
     fallback_key = f"{Config.S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
     object_key = _resolve_object_key(row.get("file_url"), fallback_key)
@@ -234,92 +215,96 @@ def download_case_by_id(
         object_key=object_key,
         stored_file_url=row.get("file_url"),
         expires_in=expires_in,
-        extra={"case_id": case_id, "file_name": file_name},
+        extra={"doc_id": doc_id, "doc_type": "Guideline", "file_name": file_name},
     )
 
 
-@app.get("/api/canada/cases/{case_id}/file")
-def redirect_case_by_id(
-    case_id: int,
+@app.get("/api/canada/guidelines/{doc_id}/file")
+def redirect_guideline_by_id(
+    doc_id: int,
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> RedirectResponse:
-    payload = download_case_by_id(case_id=case_id, expires_in=expires_in)
+    payload = download_guideline_by_id(doc_id=doc_id, expires_in=expires_in)
     return RedirectResponse(url=payload["download_url"], status_code=302)
 
 
-@app.get("/api/canada/cases/download")
-def download_case_by_filename(
-    file_name: str = Query(..., description="Original PDF file name, e.g. 2026ONCA1.pdf"),
+@app.get("/api/canada/guidelines/download")
+def download_guideline_by_filename(
+    file_name: str = Query(..., description="Original PDF file name"),
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> dict[str, Any]:
-    row = _get_case_row_by_filename(file_name)
+    row = _get_row_by_filename(GUIDELINE_TABLE, file_name, "Guideline")
     fallback_key = f"{Config.S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
     object_key = _resolve_object_key(row.get("file_url"), fallback_key)
     return _download_payload(
         object_key=object_key,
         stored_file_url=row.get("file_url"),
         expires_in=expires_in,
-        extra={"case_id": row["id"], "file_name": file_name},
+        extra={"doc_id": row["id"], "doc_type": "Guideline", "file_name": file_name},
     )
 
 
-@app.get("/api/canada/cases/file")
-def redirect_case_by_filename(
-    file_name: str = Query(..., description="Original PDF file name, e.g. 2026ONCA1.pdf"),
+@app.get("/api/canada/guidelines/file")
+def redirect_guideline_by_filename(
+    file_name: str = Query(..., description="Original PDF file name"),
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> RedirectResponse:
-    payload = download_case_by_filename(file_name=file_name, expires_in=expires_in)
+    payload = download_guideline_by_filename(file_name=file_name, expires_in=expires_in)
     return RedirectResponse(url=payload["download_url"], status_code=302)
 
 
-@app.get("/api/canada/legislation/{legislation_id}/download")
-def download_legislation_by_id(
-    legislation_id: int,
+@app.get("/api/canada/factsheets/{doc_id}/download")
+def download_factsheet_by_id(
+    doc_id: int,
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> dict[str, Any]:
-    row = _get_legislation_row_by_id(legislation_id)
+    row = _get_row_by_id(FACTSHEET_TABLE, doc_id, "Factsheet")
     file_name = row["file_name"] or ""
-    fallback_key = f"{Config.CA_LEGIS_S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
+    fallback_key = (
+        f"{Config.CA_FACTSHEET_S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
+    )
     object_key = _resolve_object_key(row.get("file_url"), fallback_key)
     return _download_payload(
         object_key=object_key,
         stored_file_url=row.get("file_url"),
         expires_in=expires_in,
-        extra={"legislation_id": legislation_id, "file_name": file_name},
+        extra={"doc_id": doc_id, "doc_type": "Factsheet", "file_name": file_name},
     )
 
 
-@app.get("/api/canada/legislation/{legislation_id}/file")
-def redirect_legislation_by_id(
-    legislation_id: int,
+@app.get("/api/canada/factsheets/{doc_id}/file")
+def redirect_factsheet_by_id(
+    doc_id: int,
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> RedirectResponse:
-    payload = download_legislation_by_id(legislation_id=legislation_id, expires_in=expires_in)
+    payload = download_factsheet_by_id(doc_id=doc_id, expires_in=expires_in)
     return RedirectResponse(url=payload["download_url"], status_code=302)
 
 
-@app.get("/api/canada/legislation/download")
-def download_legislation_by_filename(
-    file_name: str = Query(..., description="Original legislation PDF file name"),
+@app.get("/api/canada/factsheets/download")
+def download_factsheet_by_filename(
+    file_name: str = Query(..., description="Original factsheet PDF file name"),
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> dict[str, Any]:
-    row = _get_legislation_row_by_filename(file_name)
-    fallback_key = f"{Config.CA_LEGIS_S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
+    row = _get_row_by_filename(FACTSHEET_TABLE, file_name, "Factsheet")
+    fallback_key = (
+        f"{Config.CA_FACTSHEET_S3_FOLDER_PATH.rstrip('/')}/{os.path.basename(file_name)}"
+    )
     object_key = _resolve_object_key(row.get("file_url"), fallback_key)
     return _download_payload(
         object_key=object_key,
         stored_file_url=row.get("file_url"),
         expires_in=expires_in,
-        extra={"legislation_id": row["id"], "file_name": file_name},
+        extra={"doc_id": row["id"], "doc_type": "Factsheet", "file_name": file_name},
     )
 
 
-@app.get("/api/canada/legislation/file")
-def redirect_legislation_by_filename(
-    file_name: str = Query(..., description="Original legislation PDF file name"),
+@app.get("/api/canada/factsheets/file")
+def redirect_factsheet_by_filename(
+    file_name: str = Query(..., description="Original factsheet PDF file name"),
     expires_in: int = Query(DEFAULT_EXPIRES, ge=60, le=86400),
 ) -> RedirectResponse:
-    payload = download_legislation_by_filename(file_name=file_name, expires_in=expires_in)
+    payload = download_factsheet_by_filename(file_name=file_name, expires_in=expires_in)
     return RedirectResponse(url=payload["download_url"], status_code=302)
 
 

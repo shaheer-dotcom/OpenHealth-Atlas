@@ -67,15 +67,15 @@ class MetricsTests(unittest.TestCase):
 
     def test_build_matrix_rows(self) -> None:
         class _Set:
-            registry_key = "hong_kong"
-            jurisdiction = "Hong Kong"
+            registry_key = "pakistan"
+            jurisdiction = "Pakistan"
 
         rows = build_matrix_rows(
             [
                 ItemScores(
                     item_id="a",
                     query="q",
-                    jurisdiction="Hong Kong",
+                    jurisdiction="Pakistan",
                     faithfulness=0.9,
                     answer_relevancy=0.8,
                     context_precision=0.7,
@@ -88,15 +88,15 @@ class MetricsTests(unittest.TestCase):
             [_Set()],
         )
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].jurisdiction, "Hong Kong")
+        self.assertEqual(rows[0].jurisdiction, "Pakistan")
         self.assertTrue(rows[0].pass_overall)
 
 
 class LoaderTests(unittest.TestCase):
     def test_load_golden_file(self) -> None:
-        path = Path(__file__).resolve().parents[1] / "evaluation" / "golden" / "hong_kong.json"
+        path = Path(__file__).resolve().parents[1] / "evaluation" / "golden" / "pakistan.json"
         golden = load_golden_file(path)
-        self.assertEqual(golden.jurisdiction, "Hong Kong")
+        self.assertEqual(golden.jurisdiction, "Pakistan")
         self.assertGreaterEqual(len(golden.items), 1)
         self.assertTrue(golden.items[0].query)
 

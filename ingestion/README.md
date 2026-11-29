@@ -26,5 +26,5 @@ Place PDFs under the configured input folders (defaults like `pakistan_guideline
 
 ## Notes
 
-- Metadata extraction prompts are health-oriented; Postgres column names remain compatible with the existing schema (title → `case_name` / `legislation_name`, etc.).
-- Hong Kong legal ingest was removed for this product scope.
+- Postgres tables use health names: `*_guideline_metadata` / `*_factsheet_metadata`.
+- Fields are health-native (`title`, `issuing_agency`, `document_id`, …) — no legal case/legislation schema.

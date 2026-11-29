@@ -14,7 +14,7 @@ class Config:
     QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 
     DATABASE_URL = os.getenv(
-        "DATABASE_URL", "postgresql://postgres:admin@localhost:5432/legal_db"
+        "DATABASE_URL", "postgresql://postgres:admin@localhost:5432/health_db"
     )
     QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
     QDRANT_CANADA_COLLECTION = os.getenv("QDRANT_CANADA_COLLECTION", "canada")
@@ -53,30 +53,32 @@ class Config:
     CA_INPUT_FOLDER = os.getenv(
         "CA_INPUT_FOLDER", str(_CANADA_DIR / "canada_guidelines")
     )
-    CA_LEGISLATION_INPUT_FOLDER = os.getenv(
+    CA_FACTSHEET_INPUT_FOLDER = os.getenv(
         "CA_FACTSHEET_INPUT_FOLDER", str(_CANADA_DIR / "canada_factsheets")
     )
     PDF_EXTRACT_CACHE_SUBDIR = os.getenv("PDF_EXTRACT_CACHE_SUBDIR", ".pdf_extract_cache")
     PDF_EXTRACT_CACHE_DIR = os.getenv("PDF_EXTRACT_CACHE_DIR", "")
     PDF_EXTRACT_FORMAT = os.getenv("PDF_EXTRACT_FORMAT", "json,markdown")
-    CHUNK_MAX_CHARS_CASES = int(os.getenv("CHUNK_MAX_CHARS_GUIDELINES", "1500"))
-    CHUNK_MAX_CHARS_LEGIS = int(os.getenv("CHUNK_MAX_CHARS_FACTSHEETS", "800"))
+    CHUNK_MAX_CHARS_GUIDELINES = int(os.getenv("CHUNK_MAX_CHARS_GUIDELINES", "1500"))
+    CHUNK_MAX_CHARS_FACTSHEETS = int(os.getenv("CHUNK_MAX_CHARS_FACTSHEETS", "800"))
     CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "150"))
-    CASES_SEMANTIC_GUARD_CHARS = int(os.getenv("GUIDELINES_SEMANTIC_GUARD_CHARS", "2000"))
+    GUIDELINES_SEMANTIC_GUARD_CHARS = int(
+        os.getenv("GUIDELINES_SEMANTIC_GUARD_CHARS", "2000")
+    )
 
     AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
     AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
     AWS_REGION = os.getenv("AWS_REGION", "eu-west-1")
     S3_BUCKET = os.getenv("S3_BUCKET")
     S3_FOLDER_PATH = os.getenv("S3_FOLDER_PATH", "public/canada/guidelines")
-    CA_LEGIS_S3_FOLDER_PATH = os.getenv(
+    CA_FACTSHEET_S3_FOLDER_PATH = os.getenv(
         "CA_FACTSHEET_S3_FOLDER_PATH", "public/canada/factsheets"
     )
 
-    CA_CASES_CHECKPOINT_FILE = os.getenv(
+    CA_GUIDELINES_CHECKPOINT_FILE = os.getenv(
         "CA_GUIDELINES_CHECKPOINT_FILE", "./checkpoints/guidelines_ingest.json"
     )
-    CA_LEGIS_CHECKPOINT_FILE = os.getenv(
+    CA_FACTSHEETS_CHECKPOINT_FILE = os.getenv(
         "CA_FACTSHEETS_CHECKPOINT_FILE", "./checkpoints/factsheets_ingest.json"
     )
 

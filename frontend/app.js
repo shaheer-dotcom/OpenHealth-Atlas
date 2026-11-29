@@ -5,7 +5,7 @@
   const welcome = document.getElementById("welcome");
   const form = document.getElementById("chat-form");
   const queryInput = document.getElementById("query-input");
-  const jurisdictionSelect = document.getElementById("jurisdiction-select");
+  const jurisdictionSelect = document.getElementById("scope-select");
   const sendBtn = document.getElementById("send-btn");
   const newChatBtn = document.getElementById("new-chat-btn");
   const bootOverlay = document.getElementById("boot-overlay");

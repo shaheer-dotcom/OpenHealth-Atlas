@@ -1,6 +1,6 @@
 """
-config.py — Kanooni Jawab Universal Configuration
-==========================================
+config.py — OpenHealth Atlas Universal Configuration
+====================================================
 All runtime settings loaded from environment variables.
 SQLModel table definitions live in models.py.
 
@@ -54,11 +54,11 @@ class Config:
     JWT_SECRET              = os.getenv("JWT_SECRET", "change-me-in-production")
 
     # ── Databases ─────────────────────────────────────────────────────────────
-    DATABASE_URL            = os.getenv("DATABASE_URL", "postgresql://user:password@localhost:5432/legal_db")
+    DATABASE_URL            = os.getenv("DATABASE_URL", "postgresql://user:password@localhost:5432/health_db")
     QDRANT_URL              = os.getenv("QDRANT_URL", "http://localhost:6333")
     QDRANT_TIMEOUT          = int(os.getenv("QDRANT_TIMEOUT", "300"))
 
-    # One Qdrant collection per jurisdiction. Cases and legislation share the
+    # One Qdrant collection per scope. Guidelines and factsheets share the
     # collection and are differentiated by the "doc_type" payload field.
     QDRANT_CANADA_COLLECTION = os.getenv("QDRANT_CANADA_COLLECTION", "canada")
 
@@ -77,17 +77,38 @@ class Config:
     INGEST_PROMPT_CHARS      = int(os.getenv("INGEST_PROMPT_CHARS",  "8000"))
 
     # ── Retriever ─────────────────────────────────────────────────────────────
-    ALLOW_GENERAL_LEGAL_ANSWERS    = os.getenv("ALLOW_GENERAL_LEGAL_ANSWERS", "true").lower() in ("1","true","yes")
-    # When true, generic non-document-grounded queries skip Qdrant/RAPTOR and are
+    ALLOW_GENERAL_HEALTH_ANSWERS   = os.getenv(
+        "ALLOW_GENERAL_HEALTH_ANSWERS",
+        os.getenv("ALLOW_GENERAL_LEGAL_ANSWERS", "true"),
+    ).lower() in ("1", "true", "yes")
+    # When true, generic non-document-grounded queries skip Qdrant and are
     # answered directly by Gemini (definitions, broad concepts, etc.).
     SKIP_RETRIEVAL_FOR_GENERIC     = os.getenv("SKIP_RETRIEVAL_FOR_GENERIC", "true").lower() in ("1","true","yes")
     RETRIEVAL_TOP_K                = int(os.getenv("RETRIEVAL_TOP_K",                "5"))
     RETRIEVAL_TOP_K_DOCUMENT       = int(os.getenv("RETRIEVAL_TOP_K_DOCUMENT",       "15"))
     RETRIEVAL_TOP_K_AMBIGUOUS      = int(os.getenv("RETRIEVAL_TOP_K_AMBIGUOUS",      "8"))
-    RETRIEVAL_TOP_K_HYBRID_CASE    = int(os.getenv("RETRIEVAL_TOP_K_HYBRID_CASE",    "10"))
-    RETRIEVAL_TOP_K_HYBRID_LEGIS   = int(os.getenv("RETRIEVAL_TOP_K_HYBRID_LEGIS",   "10"))
-    RETRIEVAL_TOP_K_SCENARIO_CASE  = int(os.getenv("RETRIEVAL_TOP_K_SCENARIO_CASE",  "12"))
-    RETRIEVAL_TOP_K_SCENARIO_LEGIS = int(os.getenv("RETRIEVAL_TOP_K_SCENARIO_LEGIS", "12"))
+    RETRIEVAL_TOP_K_HYBRID_GUIDELINE = int(os.getenv(
+        "RETRIEVAL_TOP_K_HYBRID_GUIDELINE",
+        os.getenv("RETRIEVAL_TOP_K_HYBRID_CASE", "10"),
+    ))
+    RETRIEVAL_TOP_K_HYBRID_FACTSHEET = int(os.getenv(
+        "RETRIEVAL_TOP_K_HYBRID_FACTSHEET",
+        os.getenv("RETRIEVAL_TOP_K_HYBRID_LEGIS", "10"),
+    ))
+    RETRIEVAL_TOP_K_SCENARIO_GUIDELINE = int(os.getenv(
+        "RETRIEVAL_TOP_K_SCENARIO_GUIDELINE",
+        os.getenv("RETRIEVAL_TOP_K_SCENARIO_CASE", "12"),
+    ))
+    RETRIEVAL_TOP_K_SCENARIO_FACTSHEET = int(os.getenv(
+        "RETRIEVAL_TOP_K_SCENARIO_FACTSHEET",
+        os.getenv("RETRIEVAL_TOP_K_SCENARIO_LEGIS", "12"),
+    ))
+    # Legacy aliases
+    RETRIEVAL_TOP_K_HYBRID_CASE = RETRIEVAL_TOP_K_HYBRID_GUIDELINE
+    RETRIEVAL_TOP_K_HYBRID_LEGIS = RETRIEVAL_TOP_K_HYBRID_FACTSHEET
+    RETRIEVAL_TOP_K_SCENARIO_CASE = RETRIEVAL_TOP_K_SCENARIO_GUIDELINE
+    RETRIEVAL_TOP_K_SCENARIO_LEGIS = RETRIEVAL_TOP_K_SCENARIO_FACTSHEET
+    ALLOW_GENERAL_LEGAL_ANSWERS = ALLOW_GENERAL_HEALTH_ANSWERS
     ANSWER_TOP_K                   = int(os.getenv("ANSWER_TOP_K",                   "10"))
     MMR_LAMBDA                     = float(os.getenv("MMR_LAMBDA",                   "0.7"))
     RRF_K                          = int(os.getenv("RRF_K",                          "60"))
@@ -95,13 +116,9 @@ class Config:
     # ── Ingestion ─────────────────────────────────────────────────────────────
     # Root folder layout:
     #   MULTI_INPUT_ROOT/
-    #     hong_kong/cases/        hong_kong/legislation/
-    #     pakistan/cases/         pakistan/legislation/
-    #     united_kingdom/cases/   united_kingdom/legislation/
-    #     canada/cases/           canada/legislation/
-    #     united_states/cases/    united_states/legislation/
-    #     australia/cases/        australia/legislation/
-    #     india/cases/            india/legislation/
+    #     pakistan/guidelines/    pakistan/factsheets/
+    #     canada/guidelines/      canada/factsheets/
+    #     who_global/guidelines/  who_global/factsheets/
     MULTI_INPUT_ROOT      = os.getenv("MULTI_INPUT_ROOT",      "./input_documents")
     INGEST_BATCH_SIZE     = int(os.getenv("INGEST_BATCH_SIZE",    "50"))
     QDRANT_UPSERT_BATCH   = int(os.getenv("QDRANT_UPSERT_BATCH",  "100"))
@@ -112,8 +129,11 @@ class Config:
     AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
     AWS_REGION            = os.getenv("AWS_REGION",       "ap-east-1")
     S3_BUCKET             = os.getenv("S3_BUCKET")
-    S3_FOLDER_PATH        = os.getenv("S3_FOLDER_PATH",   "public/canada/cases")
-    CA_LEGIS_S3_FOLDER_PATH = os.getenv("CA_LEGIS_S3_FOLDER_PATH", "public/canada/legislation")
+    S3_FOLDER_PATH        = os.getenv("S3_FOLDER_PATH",   "public/pakistan/guidelines")
+    CA_LEGIS_S3_FOLDER_PATH = os.getenv(
+        "CA_FACTSHEET_S3_FOLDER_PATH",
+        os.getenv("CA_LEGIS_S3_FOLDER_PATH", "public/canada/factsheets"),
+    )
     S3_PRESIGN_EXPIRES_SECONDS = int(os.getenv("S3_PRESIGN_EXPIRES_SECONDS", "3600"))
 
     # ── Local PDF storage (ingested documents served to citation viewer) ───
@@ -125,8 +145,8 @@ class Config:
     # (e.g. gemini-2.5-pro) for higher-confidence judging if your quota allows.
     GEMINI_JUDGE_MODEL = os.getenv("GEMINI_JUDGE_MODEL", GEMINI_MODEL)
 
-    # Directory containing one golden-set JSON file per jurisdiction key,
-    # e.g. evaluation/golden/pakistan.json, evaluation/golden/hong_kong.json
+    # Directory containing one golden-set JSON file per scope key,
+    # e.g. evaluation/golden/pakistan.json, evaluation/golden/who_global.json
     EVAL_GOLDEN_DIR = os.getenv(
         "EVAL_GOLDEN_DIR",
         str(Path(__file__).resolve().parent / "evaluation" / "golden"),

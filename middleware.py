@@ -60,7 +60,7 @@ class JurisdictionContext:
     # Canonical jurisdiction name e.g. "Pakistan", "Hong Kong"
     canonical_name: str
 
-    # Internal registry key e.g. "pakistan", "hong_kong"
+    # Internal registry key e.g. "pakistan", "canada", "who_global"
     registry_key: str
 
     # Authenticated user id (for audit logging)

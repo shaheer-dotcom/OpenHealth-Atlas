@@ -55,13 +55,13 @@ def unique_parent_ids(
 def main() -> None:
     client = make_qdrant_client()
     all_ids = unique_parent_ids(client)
-    case_ids = unique_parent_ids(client, doc_type="Case")
-    legis_ids = unique_parent_ids(client, doc_type="Legislation")
+    guideline_ids = unique_parent_ids(client, doc_type="Guideline")
+    factsheet_ids = unique_parent_ids(client, doc_type="Factsheet")
 
     print(f"Collection: {Config.QDRANT_CANADA_COLLECTION}")
     print(f"Unique documents (all): {len(all_ids)}")
-    print(f"Unique Case documents: {len(case_ids)}")
-    print(f"Unique Legislation documents: {len(legis_ids)}")
+    print(f"Unique Guideline documents: {len(guideline_ids)}")
+    print(f"Unique Factsheet documents: {len(factsheet_ids)}")
 
 
 if __name__ == "__main__":

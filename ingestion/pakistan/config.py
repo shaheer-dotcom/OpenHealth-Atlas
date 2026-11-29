@@ -14,7 +14,7 @@ class Config:
     QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 
     DATABASE_URL = os.getenv(
-        "DATABASE_URL", "postgresql://postgres:admin@localhost:5432/legal_db"
+        "DATABASE_URL", "postgresql://postgres:admin@localhost:5432/health_db"
     )
     QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
     QDRANT_PAKISTAN_COLLECTION = os.getenv("QDRANT_PAKISTAN_COLLECTION", "pakistan")
@@ -56,7 +56,7 @@ class Config:
         "PK_INPUT_FOLDER",
         str(_PAKISTAN_DIR / "pakistan_guidelines"),
     )
-    PK_LEGISLATION_INPUT_FOLDER = os.getenv(
+    PK_FACTSHEET_INPUT_FOLDER = os.getenv(
         "PK_FACTSHEET_INPUT_FOLDER",
         str(_PAKISTAN_DIR / "pakistan_factsheets"),
     )
@@ -77,24 +77,26 @@ class Config:
         "yes",
     )
     LITEPARSE_WORKERS = int(os.getenv("LITEPARSE_WORKERS", "4"))
-    CHUNK_MAX_CHARS_CASES = int(os.getenv("CHUNK_MAX_CHARS_GUIDELINES", "1500"))
-    CHUNK_MAX_CHARS_LEGIS = int(os.getenv("CHUNK_MAX_CHARS_FACTSHEETS", "800"))
+    CHUNK_MAX_CHARS_GUIDELINES = int(os.getenv("CHUNK_MAX_CHARS_GUIDELINES", "1500"))
+    CHUNK_MAX_CHARS_FACTSHEETS = int(os.getenv("CHUNK_MAX_CHARS_FACTSHEETS", "800"))
     CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "150"))
-    CASES_SEMANTIC_GUARD_CHARS = int(os.getenv("GUIDELINES_SEMANTIC_GUARD_CHARS", "2000"))
+    GUIDELINES_SEMANTIC_GUARD_CHARS = int(
+        os.getenv("GUIDELINES_SEMANTIC_GUARD_CHARS", "2000")
+    )
 
     AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
     AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
     AWS_REGION = os.getenv("AWS_REGION", "eu-west-1")
     S3_BUCKET = os.getenv("S3_BUCKET")
     S3_FOLDER_PATH = os.getenv("S3_FOLDER_PATH", "public/pakistan/guidelines")
-    PK_LEGIS_S3_FOLDER_PATH = os.getenv(
+    PK_FACTSHEET_S3_FOLDER_PATH = os.getenv(
         "PK_FACTSHEET_S3_FOLDER_PATH", "public/pakistan/factsheets"
     )
 
-    PK_CASES_CHECKPOINT_FILE = os.getenv(
+    PK_GUIDELINES_CHECKPOINT_FILE = os.getenv(
         "PK_GUIDELINES_CHECKPOINT_FILE", "./checkpoints/guidelines_ingest.json"
     )
-    PK_LEGIS_CHECKPOINT_FILE = os.getenv(
+    PK_FACTSHEETS_CHECKPOINT_FILE = os.getenv(
         "PK_FACTSHEETS_CHECKPOINT_FILE", "./checkpoints/factsheets_ingest.json"
     )
 

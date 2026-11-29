@@ -25,18 +25,18 @@ from models import get_document_metadata
 from evaluation.report import matrix_summary
 from evaluation.runner import get_latest_run, is_run_in_progress, run_evaluation_background
 from middleware import dev_context, normalize_jurisdiction
-from retriever import LegalRetriever
+from retriever import HealthRetriever
 
 log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "frontend"
 
-_retriever: Optional[LegalRetriever] = None
+_retriever: Optional[HealthRetriever] = None
 _retriever_lock = threading.Lock()
 _init_error: Optional[str] = None
 
 
-def _get_retriever() -> LegalRetriever:
+def _get_retriever() -> HealthRetriever:
     global _retriever, _init_error
     if _retriever is not None:
         return _retriever
@@ -48,10 +48,10 @@ def _get_retriever() -> LegalRetriever:
 def _init_retriever_background() -> None:
     global _retriever, _init_error
     try:
-        log.info("Background: initialising LegalRetriever...")
+        log.info("Background: initialising HealthRetriever...")
         with _retriever_lock:
-            _retriever = LegalRetriever()
-        log.info("Background: LegalRetriever ready.")
+            _retriever = HealthRetriever()
+        log.info("Background: HealthRetriever ready.")
     except Exception as exc:
         log.exception("Retriever initialisation failed: %s", exc)
         _init_error = str(exc)

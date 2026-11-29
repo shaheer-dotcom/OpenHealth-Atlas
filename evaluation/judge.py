@@ -10,7 +10,7 @@ from google import genai
 
 log = logging.getLogger(__name__)
 
-JUDGE_PROMPT = """You are an evaluator for a legal retrieval-augmented generation (RAG) system.
+JUDGE_PROMPT = """You are an evaluator for a public-health guidance retrieval-augmented generation (RAG) system.
 
 Given a user query, retrieved context, and generated answer, score:
 1. faithfulness (0.0-1.0): Is the answer fully supported by the retrieved context? Penalize hallucinations.

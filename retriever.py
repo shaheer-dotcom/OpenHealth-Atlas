@@ -14,8 +14,8 @@ Full production pipeline with ALL improvements integrated:
   9.  Gemini Call #2             — grounded answer generation (streaming)
 
 Doc-type mapping (Qdrant payload):
-  Guideline  ← needs_cases / route "guideline" (protocols, clinical guidance)
-  Factsheet  ← needs_legislation / route "factsheet" (advisories, schedules)
+  Guideline  ← needs_guidelines / route "guideline" (protocols, clinical guidance)
+  Factsheet  ← needs_factsheets / route "factsheet" (advisories, schedules)
 """
 
 from __future__ import annotations
@@ -33,11 +33,11 @@ from qdrant_client import QdrantClient, models as qmodels
 
 from config import Config
 from jurisdiction_registry import (
-    build_case_routing_regex,
-    build_legislation_routing_regex,
+    build_factsheet_routing_regex,
+    build_guideline_routing_regex,
+    get_factsheet_qdrant_conditions,
     get_jurisdiction_config,
     get_jurisdiction_key,
-    get_legislation_qdrant_conditions,
     get_vocab_hint_block,
     normalize_jurisdiction,
 )
@@ -167,8 +167,8 @@ def get_embeddings() -> BGEM3Embeddings:
 class QueryIntent:
     intent_type: str = "generic"
     is_document_grounded: bool = False
-    needs_cases: bool = True
-    needs_legislation: bool = True
+    needs_guidelines: bool = True
+    needs_factsheets: bool = True
     route_label: str = "ambiguous"
     sub_queries: list[str] = field(default_factory=list)
     rationale: str = ""
@@ -244,21 +244,7 @@ FACTSHEET / ADVISORY RULES:
 - Note the publication year if present in sources; flag if guidance may be outdated.
 - Do not invent statistics, thresholds, or schedules that are not in the sources.
 """,
-    "legislation": """
-FACTSHEET / ADVISORY RULES:
-- Prefer clear, public-facing language: key facts, precautions, when to seek care.
-- Cite the specific factsheet / advisory title and agency when available.
-- Note the publication year if present in sources; flag if guidance may be outdated.
-- Do not invent statistics, thresholds, or schedules that are not in the sources.
-""",
     "guideline": """
-GUIDELINE / PROTOCOL RULES:
-- Structure answers around recommendations, eligibility, dosing/schedules only if sourced.
-- Distinguish strong recommendations vs conditional advice when the source does.
-- Note the issuing agency (WHO, MoH, PHAC, NACI, etc.) and document type.
-- Never invent clinical doses, vaccine schedules, or diagnostic criteria.
-""",
-    "case_law": """
 GUIDELINE / PROTOCOL RULES:
 - Structure answers around recommendations, eligibility, dosing/schedules only if sourced.
 - Distinguish strong recommendations vs conditional advice when the source does.
@@ -300,7 +286,7 @@ GENERAL HEALTH-LITERACY RULES:
 # Main retriever class
 # ---------------------------------------------------------------------------
 
-class LegalRetriever:
+class HealthRetriever:
     """
     Full multi-country OpenHealth Atlas pipeline (public-health guidance RAG).
     """
@@ -328,7 +314,7 @@ class LegalRetriever:
 
         logging.info("Ensuring Qdrant payload indexes...")
         self._ensure_filter_indexes()
-        logging.info("LegalRetriever initialisation complete.")
+        logging.info("HealthRetriever initialisation complete.")
 
     # ------------------------------------------------------------------
     # Static helpers
@@ -345,7 +331,7 @@ class LegalRetriever:
 
     def _collection_for(self, jurisdiction_key: str, doc_type: str = "") -> str:
         # doc_type is retained for call-site compatibility; Canada-style ingest
-        # stores cases and legislation in one collection per jurisdiction.
+        # stores guidelines and factsheets in one collection per jurisdiction.
         _ = doc_type
         return Config.qdrant_collection_for(jurisdiction_key)
 
@@ -367,9 +353,9 @@ class LegalRetriever:
     def _get_routing_regexes(
         self, jurisdiction_key: str
     ) -> tuple[Optional[re.Pattern], Optional[re.Pattern]]:
-        """Build case + legislation routing regexes for the active jurisdiction."""
-        case_re = build_case_routing_regex(jurisdiction_key)
-        leg_re = build_legislation_routing_regex(jurisdiction_key)
+        """Build guideline + factsheet routing regexes for the active jurisdiction."""
+        case_re = build_guideline_routing_regex(jurisdiction_key)
+        leg_re = build_factsheet_routing_regex(jurisdiction_key)
         return case_re, leg_re
 
     # ------------------------------------------------------------------
@@ -381,10 +367,10 @@ class LegalRetriever:
         cfg = jurisdiction_ctx.config
 
         agency_hierarchy_str = ""
-        if cfg and cfg.court_hierarchy:
+        if cfg and cfg.agency_hierarchy:
             agency_hierarchy_str = (
                 f"Key agencies / programmes for {jurisdiction_ctx.canonical_name}:\n"
-                + "\n".join(f"  • {c}" for c in cfg.court_hierarchy)
+                + "\n".join(f"  • {c}" for c in cfg.agency_hierarchy)
             )
 
         return f"""
@@ -402,17 +388,15 @@ A) CLASSIFY INTENT into exactly one of:
    - "specific_document" — asks about a named guideline, protocol, or factsheet
    - "topic"             — a public-health topic area
    - "guideline"         — clinical/public-health guidelines or protocols
-     (also accept legacy label "case_law" with the same meaning)
    - "factsheet"         — factsheets, advisories, schedules, public notices
-     (also accept legacy label "legislation" with the same meaning)
    - "hybrid"            — requires both guidelines and factsheets
    - "scenario_analysis" — apply published guidance to a described situation
 
 B) DETERMINE routing:
-   - needs_cases:       true/false  (true = search Guideline documents)
-   - needs_legislation: true/false  (true = search Factsheet documents)
-   - For intent_type "generic" that is NOT document-grounded: set BOTH needs_cases
-     and needs_legislation to false and route_label to "generic" (no corpus search).
+   - needs_guidelines:       true/false  (true = search Guideline documents)
+   - needs_factsheets: true/false  (true = search Factsheet documents)
+   - For intent_type "generic" that is NOT document-grounded: set BOTH needs_guidelines
+     and needs_factsheets to false and route_label to "generic" (no corpus search).
 
 C) DETERMINE document_grounded: true when the query references a specific guideline,
    protocol, factsheet, agency circular, immunization schedule, or "this document".
@@ -430,8 +414,8 @@ Return ONLY ONE valid JSON object:
   "intent_type": "<one of the types above>",
   "is_document_grounded": <true|false>,
   "is_structured": <true|false>,
-  "needs_cases": <true|false>,
-  "needs_legislation": <true|false>,
+  "needs_guidelines": <true|false>,
+  "needs_factsheets": <true|false>,
   "route_label": "<guideline|factsheet|hybrid|ambiguous|generic|structured>",
   "sub_queries": ["<original>", "<variant1>", "<variant2>"],
   "rationale": "<one sentence explaining the classification>"
@@ -458,18 +442,26 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
         sub_queries = sub_queries[:5]
 
         intent_type = str(data.get("intent_type", "generic"))
+        if intent_type in ("case_law", "case"):
+            intent_type = "guideline"
+        elif intent_type in ("legislation", "advisory"):
+            intent_type = "factsheet"
         is_document_grounded = bool(data.get("is_document_grounded", False))
         is_structured = bool(data.get("is_structured", False))
-        needs_cases = bool(data.get("needs_cases", True))
-        needs_legislation = bool(data.get("needs_legislation", True))
+        needs_guidelines = bool(data.get("needs_guidelines", True))
+        needs_factsheets = bool(data.get("needs_factsheets", True))
         route_label = str(data.get("route_label", "ambiguous"))
+        if route_label in ("case_law", "case"):
+            route_label = "guideline"
+        elif route_label == "legislation":
+            route_label = "factsheet"
 
         intent = QueryIntent(
             intent_type=intent_type,
             is_document_grounded=is_document_grounded,
             is_structured=is_structured,
-            needs_cases=needs_cases,
-            needs_legislation=needs_legislation,
+            needs_guidelines=needs_guidelines,
+            needs_factsheets=needs_factsheets,
             route_label=route_label,
             sub_queries=sub_queries,
             rationale=str(data.get("rationale", "")),
@@ -525,20 +517,22 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
     def _heuristic_intent(
         self, query: str, jurisdiction_ctx: JurisdictionContext
     ) -> QueryIntent:
-        case_re, leg_re = self._get_routing_regexes(jurisdiction_ctx.registry_key)
+        guideline_re, factsheet_re = self._get_routing_regexes(
+            jurisdiction_ctx.registry_key
+        )
 
-        leg_hit = bool(leg_re and leg_re.search(query))
-        case_hit = bool(case_re and case_re.search(query))
+        factsheet_hit = bool(factsheet_re and factsheet_re.search(query))
+        guideline_hit = bool(guideline_re and guideline_re.search(query))
         scenario_hit = bool(_SCENARIO_ANALYSIS_REGEX.search(query))
         structured_hit = MetadataDB.is_structured_query(query)
 
         if structured_hit:
             route, nc, nl, intent_type = "structured", True, True, "generic"
-        elif leg_hit and case_hit:
+        elif factsheet_hit and guideline_hit:
             route, nc, nl, intent_type = "hybrid", True, True, "hybrid"
-        elif leg_hit:
+        elif factsheet_hit:
             route, nc, nl, intent_type = "factsheet", False, True, "factsheet"
-        elif case_hit:
+        elif guideline_hit:
             route, nc, nl, intent_type = "guideline", True, False, "guideline"
         elif scenario_hit:
             route, nc, nl, intent_type = "hybrid", True, True, "scenario_analysis"
@@ -551,8 +545,8 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
             intent_type=intent_type,
             is_document_grounded=self._is_document_grounded_query(query),
             is_structured=structured_hit,
-            needs_cases=nc,
-            needs_legislation=nl,
+            needs_guidelines=nc,
+            needs_factsheets=nl,
             route_label=route,
             sub_queries=sub_queries,
             rationale="heuristic fallback",
@@ -583,8 +577,8 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
                 if len(sub_queries) >= 4:
                     break
 
-        if len(sub_queries) < 3 and cfg and cfg.legal_vocab_hints:
-            hint = cfg.legal_vocab_hints[0]
+        if len(sub_queries) < 3 and cfg and cfg.health_vocab_hints:
+            hint = cfg.health_vocab_hints[0]
             sub_queries.append(f"{query} — {jname} {hint}")
 
         if len(sub_queries) < 4:
@@ -604,8 +598,8 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
             and not intent.is_structured
             and intent.route_label != "manual"
         ):
-            intent.needs_cases = False
-            intent.needs_legislation = False
+            intent.needs_guidelines = False
+            intent.needs_factsheets = False
             intent.route_label = "generic"
         return intent
 
@@ -614,7 +608,7 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
         """True when the query should be answered by Gemini without Qdrant/RAPTOR."""
         if not Config.SKIP_RETRIEVAL_FOR_GENERIC:
             return False
-        if not Config.ALLOW_GENERAL_LEGAL_ANSWERS:
+        if not Config.ALLOW_GENERAL_HEALTH_ANSWERS:
             return False
         if intent.route_label == "manual":
             return False
@@ -622,7 +616,7 @@ USER QUERY (Scope: {jurisdiction_ctx.canonical_name}):
             return False
         if intent.intent_type != "generic":
             return False
-        return not intent.needs_cases and not intent.needs_legislation
+        return not intent.needs_guidelines and not intent.needs_factsheets
 
     def _build_direct_answer_prompt(
         self,
@@ -750,7 +744,7 @@ Return JSON only.
 
         # Country-specific factsheet / guideline ID filtering
         if canonical_type == "Factsheet":
-            leg_conditions = get_legislation_qdrant_conditions(query, jurisdiction_key)
+            leg_conditions = get_factsheet_qdrant_conditions(query, jurisdiction_key)
             if leg_conditions:
                 must.append(
                     qmodels.Filter(
@@ -978,7 +972,7 @@ Return JSON only.
         jurisdiction_ctx: JurisdictionContext,
     ) -> str:
         intent_type = intent.intent_type
-        allow_general = Config.ALLOW_GENERAL_LEGAL_ANSWERS
+        allow_general = Config.ALLOW_GENERAL_HEALTH_ANSWERS
         general_mode = allow_general and not document_grounded
 
         # Select the right intent-specific addition
@@ -1065,8 +1059,8 @@ Return JSON only.
         broadened_intent = QueryIntent(
             intent_type=intent.intent_type,
             is_document_grounded=False,  # relax grounding on retry
-            needs_cases=True,
-            needs_legislation=True,
+            needs_guidelines=True,
+            needs_factsheets=True,
             route_label="ambiguous",
             sub_queries=[query],
             rationale="self-rag-retry",
@@ -1086,9 +1080,8 @@ Return JSON only.
         collections = Config.all_qdrant_collections()
         fields = [
             "doc_type", "jurisdiction", "jurisdiction_key", "parent_id",
-            "cap_number", "cap_label", "legislation_number",  # HK
-            "act_number", "statute_id", "ordinance_number",   # Pakistan / UK / Canada
-            "chapter_number", "rsc_reference",               # Canada / UK
+            "document_id", "guideline_id", "topic_code",
+            "issuing_agency", "document_subtype", "category",
         ]
         for col in collections:
             for fname in fields:
@@ -1379,8 +1372,8 @@ Return JSON only.
         all_score_maps: list[dict[str, dict[str, Any]]] = []
 
         def _run_collection(dt: str) -> None:
-            # dt="any" → no doc_type filter (cases+legislation share one collection)
-            collection = self._collection_for(jkey, "case")
+            # dt="any" → no doc_type filter (guidelines+factsheets share one collection)
+            collection = self._collection_for(jkey, "guideline")
             effective_dt: Optional[str] = None if dt == "any" else dt
             q_filter = self._build_filter(effective_dt, jurisdiction, query, jkey)
             ranked_lists, score_map = self._hybrid_search_collection(
@@ -1396,12 +1389,12 @@ Return JSON only.
                 collection, len(ranked_lists), len(score_map),
             )
 
-        if intent.needs_cases and intent.needs_legislation:
+        if intent.needs_guidelines and intent.needs_factsheets:
             # Both doc types live in one collection — one search pass is enough
             _run_collection("any")
-        elif intent.needs_cases:
+        elif intent.needs_guidelines:
             _run_collection("guideline")
-        elif intent.needs_legislation:
+        elif intent.needs_factsheets:
             _run_collection("factsheet")
 
         # ── RRF Fusion ──
@@ -1577,8 +1570,8 @@ Return JSON only.
         all_score_maps: list[dict[str, dict[str, Any]]] = []
 
         def _run_collection(dt: str) -> None:
-            # dt="any" → no doc_type filter (cases+legislation share one collection)
-            collection = self._collection_for(jkey, "case")
+            # dt="any" → no doc_type filter (guidelines+factsheets share one collection)
+            collection = self._collection_for(jkey, "guideline")
             effective_dt: Optional[str] = None if dt == "any" else dt
             q_filter = self._build_filter(effective_dt, jurisdiction, query, jkey)
             ranked_lists, score_map = self._hybrid_search_collection(
@@ -1590,13 +1583,13 @@ Return JSON only.
             all_ranked_lists.extend(ranked_lists)
             all_score_maps.append(score_map)
 
-        if intent.needs_cases and intent.needs_legislation:
+        if intent.needs_guidelines and intent.needs_factsheets:
             yield {"type": "thinking", "data": {"step": "Searching guidelines & factsheets (dense + sparse)..."}}
             _run_collection("any")
-        elif intent.needs_cases:
+        elif intent.needs_guidelines:
             yield {"type": "thinking", "data": {"step": "Searching guidelines (dense + sparse)..."}}
             _run_collection("guideline")
-        elif intent.needs_legislation:
+        elif intent.needs_factsheets:
             yield {"type": "thinking", "data": {"step": "Searching factsheets (dense + sparse)..."}}
             _run_collection("factsheet")
 
@@ -1642,8 +1635,8 @@ Return JSON only.
             broadened = QueryIntent(
                 intent_type=intent.intent_type,
                 is_document_grounded=False,
-                needs_cases=True,
-                needs_legislation=True,
+                needs_guidelines=True,
+                needs_factsheets=True,
                 route_label="ambiguous",
                 sub_queries=[query],
                 rationale="self-rag-retry",
@@ -1703,8 +1696,8 @@ Return JSON only.
 
             if doc_type is not None:
                 canonical = self._canonical_doc_type(doc_type)
-                intent.needs_cases = canonical == "Case"
-                intent.needs_legislation = canonical == "Legislation"
+                intent.needs_guidelines = canonical == "Guideline"
+                intent.needs_factsheets = canonical == "Factsheet"
                 intent.route_label = "manual"
 
             if self.should_skip_retrieval(intent):
@@ -1794,10 +1787,10 @@ Return JSON only.
         Full production pipeline.
 
         Args:
-            query:            The user's legal question.
+            query:            The user's public-health question.
             jurisdiction_ctx: Server-enforced JurisdictionContext (from middleware).
             top_k:            Override per-collection retrieval budget.
-            doc_type:         Force "Case" or "Legislation" retrieval only.
+            doc_type:         Force "Guideline" or "Factsheet" retrieval only.
             stream:           Stream answer tokens to stdout.
             include_debug:    Attach "_eval_debug" jurisdiction-leakage info.
                               Used by the offline evaluation harness only —
@@ -1847,8 +1840,8 @@ Return JSON only.
         # Manual doc_type override
         if doc_type is not None:
             canonical = self._canonical_doc_type(doc_type)
-            intent.needs_cases = canonical == "Case"
-            intent.needs_legislation = canonical == "Legislation"
+            intent.needs_guidelines = canonical == "Guideline"
+            intent.needs_factsheets = canonical == "Factsheet"
             intent.route_label = "manual"
 
         if self.should_skip_retrieval(intent):
@@ -1919,18 +1912,18 @@ Return JSON only.
         results = struct_result.get("results", [])
         count = struct_result.get("count", 0)
 
-        if rtype == "cases":
-            lines = [f"Found {count} case(s) in {jurisdiction}:\n"]
+        if rtype in ("guidelines", "guideline_citations"):
+            lines = [f"Found {count} guideline(s) in {jurisdiction}:\n"]
             for r in results[:20]:
                 lines.append(
-                    f"- {r.case_name} ({r.year}) | {r.court} | Citation: {r.citation or 'N/A'}"
+                    f"- {r.title} ({r.year}) | {r.agency} | Citation: {r.citation or 'N/A'}"
                 )
             return "\n".join(lines)
-        elif rtype == "legislation":
-            lines = [f"Found {count} legislation record(s) in {jurisdiction}:\n"]
+        elif rtype == "factsheets":
+            lines = [f"Found {count} factsheet(s) in {jurisdiction}:\n"]
             for r in results[:20]:
                 eff = r.effective_date.isoformat() if r.effective_date else "Unknown"
-                lines.append(f"- {r.title} | Act No.: {r.act_number} | Effective: {eff}")
+                lines.append(f"- {r.title} | ID: {r.document_id} | Effective: {eff}")
             return "\n".join(lines)
         return f"Found {count} result(s) in {jurisdiction}."
 
@@ -1959,7 +1952,7 @@ def main() -> None:
 
     print("\nInitialising retriever (models + DB + Qdrant). This may take 1-2 minutes on first run...")
     try:
-        retriever = LegalRetriever()
+        retriever = HealthRetriever()
     except Exception as exc:
         logging.exception("Retriever initialisation failed: %s", exc)
         print(f"Error: {exc}")

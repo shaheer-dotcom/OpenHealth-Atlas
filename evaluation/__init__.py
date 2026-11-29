@@ -1,1 +1,1 @@
-"""Kanooni Jawab offline evaluation harness."""
+"""OpenHealth Atlas offline evaluation harness."""

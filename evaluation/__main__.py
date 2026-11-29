@@ -6,7 +6,7 @@ import sys
 
 from evaluation.report import print_matrix
 from evaluation.runner import run_evaluation, save_report
-from retriever import LegalRetriever
+from retriever import HealthRetriever
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
     print("Initialising retriever...")
-    retriever = LegalRetriever()
+    retriever = HealthRetriever()
 
     report = run_evaluation(
         retriever,

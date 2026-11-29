@@ -143,7 +143,7 @@ log = logging.getLogger(__name__)
 
 
 # =============================================================================
-# POSTGRES MODEL  (Canada: ca_legis_metadata)
+# POSTGRES MODEL  (Canada: ca_factsheet_metadata)
 # Table name and columns match retrieval/models.py.
 # =============================================================================
 _db_pool_size = max(5, Config.INGEST_WORKERS)
@@ -156,45 +156,41 @@ engine = create_engine(
 )
 
 
-class BaseLegisMetadata(SQLModel, table=False):
-    """Shared schema for every jurisdiction's legislation table."""
+class BaseFactsheetMetadata(SQLModel, table=False):
+    """Shared schema for every scope's factsheet table."""
 
-    id: int | None = Field(
-        default=None,
-        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
-    )
+    id: int | None = Field(default=None, primary_key=True, sa_type=BigInteger)
     file_name: str = Field(default="", index=True)
     file_hash: str = Field(default="", index=True)
 
-    legislation_name: str = Field(default="")
+    title: str = Field(default="")
     jurisdiction: str = Field(default="", index=True)
     jurisdiction_key: str = Field(default="", index=True)
 
-    act_number: str = Field(default="", index=True)
-    act_label: str = Field(default="")
-    legislation_number: str = Field(default="")
-    full_legislation_number: str = Field(default="")
-    legislation_version: str = Field(default="")
-    legislation_effective_date: str = Field(default="", index=True)
+    document_id: str = Field(default="", index=True)
+    document_label: str = Field(default="")
+    document_number: str = Field(default="")
+    full_document_id: str = Field(default="")
+    version: str = Field(default="")
+    effective_date: str = Field(default="", index=True)
 
-    legislation_type: str = Field(default="")
-    legislation_summary: str = Field(default="", sa_type=Text)
-    legislation_country: str = Field(default="")
-    legislation_legal_references: str = Field(default="", sa_type=Text)
-    legislation_key_sections: str = Field(default="", sa_type=Text)
-    legislation_key_points: str = Field(default="", sa_type=Text)
-    legislation_keywords: str = Field(default="", sa_type=Text)
-    legislation_key_phrases: str = Field(default="", sa_type=Text)
+    document_subtype: str = Field(default="")
+    summary: str = Field(default="", sa_type=Text)
+    country: str = Field(default="")
+    related_documents: str = Field(default="", sa_type=Text)
+    key_sections: str = Field(default="", sa_type=Text)
+    key_points: str = Field(default="", sa_type=Text)
+    keywords: str = Field(default="", sa_type=Text)
+    key_phrases: str = Field(default="", sa_type=Text)
 
     file_url: str | None = Field(default=None)
     ingest_status: str = Field(default="success")
     ingest_error: str | None = Field(default=None)
 
 
-class CALegisMetadata(BaseLegisMetadata, table=True):
-    __tablename__ = "ca_legis_metadata"
+class CAFactsheetMetadata(BaseFactsheetMetadata, table=True):
+    __tablename__ = "ca_factsheet_metadata"
 
-    rsc_reference: str = Field(default="")
     jurisdiction_level: str = Field(default="")
     province: str = Field(default="")
 
@@ -721,10 +717,10 @@ def _chunks_with_highlights(
     return chunks
 
 
-def _split_legislation_recursive(canonical: str) -> list[str]:
-    """Legislation strategy: recursive structure splitter."""
+def _split_factsheets_recursive(canonical: str) -> list[str]:
+    """Factsheet strategy: recursive structure splitter."""
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=Config.CHUNK_MAX_CHARS_LEGIS,
+        chunk_size=Config.CHUNK_MAX_CHARS_FACTSHEETS,
         chunk_overlap=Config.CHUNK_OVERLAP,
         separators=["\nSection ", "\nArticle ", "\n\n", ". "],
     )
@@ -754,16 +750,16 @@ def build_plain_text_chunks(
     ]
 
 
-def build_legislation_chunks(document: ExtractedDocument) -> list[ElementChunk]:
-    """Legislation ingest: recursive splitter on coordinate-aligned text, with highlight mapping."""
+def build_factsheet_chunks(document: ExtractedDocument) -> list[ElementChunk]:
+    """Factsheets ingest: recursive splitter on coordinate-aligned text, with highlight mapping."""
     if not document.elements:
-        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_LEGIS)
+        return build_plain_text_chunks(document.text, max_chars=Config.CHUNK_MAX_CHARS_FACTSHEETS)
 
     canonical, element_spans = build_canonical_text_and_spans(document.elements)
     if not canonical.strip():
         return []
 
-    chunk_texts = _split_legislation_recursive(canonical)
+    chunk_texts = _split_factsheets_recursive(canonical)
     return _chunks_with_highlights(
         canonical,
         element_spans,
@@ -836,7 +832,7 @@ def _get_s3_client():
 
 def store_pdf(source_path: str, file_name: str) -> str | None:
     """
-    Upload a PDF to s3://{S3_BUCKET}/{CA_LEGIS_S3_FOLDER_PATH}/{file_name}.
+    Upload a PDF to s3://{S3_BUCKET}/{CA_FACTSHEET_S3_FOLDER_PATH}/{file_name}.
     Returns an https URL for the object, or None if upload is disabled/fails.
     """
     if not source_path or not os.path.isfile(source_path):
@@ -849,7 +845,7 @@ def store_pdf(source_path: str, file_name: str) -> str | None:
         return None
 
     s3_file_name = os.path.basename(file_name)
-    object_key = f"{Config.CA_LEGIS_S3_FOLDER_PATH.rstrip('/')}/{s3_file_name}"
+    object_key = f"{Config.CA_FACTSHEET_S3_FOLDER_PATH.rstrip('/')}/{s3_file_name}"
     try:
         client.upload_file(source_path, Config.S3_BUCKET, object_key)
     except Exception as exc:
@@ -977,39 +973,39 @@ Rules:
 
 JSON Output Structure:
 {
-  "legislation_name": "",
-  "legislation_number": "",
-  "full_legislation_number": "",
-  "act_number": "",
-  "act_label": "",
-  "legislation_version": "",
-  "legislation_effective_date": "",
-  "legislation_type": "",
-  "legislation_summary": "",
-  "legislation_country": "",
-  "legislation_legal_references": "",
-  "legislation_key_sections": "",
-  "legislation_key_points": "",
-  "legislation_keywords": "",
-  "legislation_key_phrases": ""
+  "title": "",
+  "document_number": "",
+  "full_document_id": "",
+  "document_id": "",
+  "document_label": "",
+  "version": "",
+  "effective_date": "",
+  "document_subtype": "",
+  "summary": "",
+  "country": "",
+  "related_documents": "",
+  "key_sections": "",
+  "key_points": "",
+  "keywords": "",
+  "key_phrases": ""
 }
 
 Field Guidance (map health fields into this schema):
-- legislation_name: Official factsheet / advisory title.
-- legislation_number: Document ID / circular number if present.
-- full_legislation_number: Expanded ID string if present.
-- act_number: Short ID code for filtering.
-- act_label: Short label (e.g. "Dengue advisory 2024").
-- legislation_version: Version / revision if printed.
-- legislation_effective_date: Publication date YYYY-MM-DD when available.
-- legislation_type: "factsheet" | "advisory" | "schedule" | "public notice".
-- legislation_summary: Neutral 2-4 sentence summary.
-- legislation_country: Always "Canada".
-- legislation_legal_references: Related documents cited.
-- legislation_key_sections: Key headings / sections.
-- legislation_key_points: Main public actions / precautions.
-- legislation_keywords: Comma-separated keywords.
-- legislation_key_phrases: Short phrase hooks.
+- title: Official factsheet / advisory title.
+- document_number: Document ID / circular number if present.
+- full_document_id: Expanded ID string if present.
+- document_id: Short ID code for filtering.
+- document_label: Short label (e.g. "Dengue advisory 2024").
+- version: Version / revision if printed.
+- effective_date: Publication date YYYY-MM-DD when available.
+- document_subtype: "factsheet" | "advisory" | "schedule" | "public notice".
+- summary: Neutral 2-4 sentence summary.
+- country: Always "Canada".
+- related_documents: Related documents cited.
+- key_sections: Key headings / sections.
+- key_points: Main public actions / precautions.
+- keywords: Comma-separated keywords.
+- key_phrases: Short phrase hooks.
 
 Document:
 \"\"\"{document_text}\"\"\"
@@ -1058,7 +1054,7 @@ def _already_ingested(file_hash: str) -> bool:
         return False
     with Session(engine) as session:
         row = session.exec(
-            select(CALegisMetadata).where(CALegisMetadata.file_hash == file_hash)
+            select(CAFactsheetMetadata).where(CAFactsheetMetadata.file_hash == file_hash)
         ).first()
         return row is not None
 
@@ -1108,46 +1104,41 @@ def _ensure_qdrant_collection() -> None:
     )
 
 
-def _save_legislation_metadata(
+def _save_factsheet_metadata(
     *,
     file_hash: str,
     file_name: str,
     file_url: str | None,
     meta: dict[str, Any],
 ) -> int:
-    legislation_number = _to_csv(meta.get("legislation_number"))
-    full_legislation_number = _to_csv(meta.get("full_legislation_number"))
-    jurisdiction = _to_csv(meta.get("legislation_jurisdiction")) or Config.CA_JURISDICTION
+    document_number = _to_csv(meta.get("document_number"))
+    full_document_id = _to_csv(meta.get("full_document_id"))
+    jurisdiction = _to_csv(meta.get("jurisdiction")) or Config.CA_JURISDICTION
     normalized_jurisdiction = jurisdiction.casefold()
     is_federal = normalized_jurisdiction in {"canada", "federal", "federal canada"}
 
-    row = CALegisMetadata(
+    row = CAFactsheetMetadata(
         file_name=file_name,
         file_hash=file_hash,
-        legislation_name=_to_csv(meta.get("legislation_name")),
+        title=_to_csv(meta.get("title")),
         jurisdiction=jurisdiction,
         jurisdiction_key=Config.CA_JURISDICTION_KEY,
-        act_number=legislation_number,
-        act_label=full_legislation_number or legislation_number,
-        legislation_number=legislation_number,
-        full_legislation_number=full_legislation_number,
-        legislation_version=_to_csv(meta.get("legislation_version")),
-        legislation_effective_date=_to_csv(meta.get("legislation_effective_date")),
-        legislation_type=_to_csv(meta.get("legislation_cap_type")),
-        legislation_summary=_to_csv(meta.get("legislation_summary")),
-        legislation_country=_to_csv(meta.get("legislation_country")) or "Canada",
-        legislation_legal_references=_to_csv(meta.get("legislation_legal_references")),
-        legislation_key_sections="",
-        legislation_key_points=_to_csv(meta.get("legislation_key_points")),
-        legislation_keywords=_to_csv(meta.get("legislation_keywords")),
-        legislation_key_phrases=_to_csv(meta.get("legislation_key_phrases")),
+        document_id=document_number,
+        document_label=full_document_id or document_number,
+        document_number=document_number,
+        full_document_id=full_document_id,
+        version=_to_csv(meta.get("version")),
+        effective_date=_to_csv(meta.get("effective_date")),
+        document_subtype=_to_csv(meta.get("document_subtype")),
+        summary=_to_csv(meta.get("summary")),
+        country=_to_csv(meta.get("country")) or "Canada",
+        related_documents=_to_csv(meta.get("related_documents")),
+        key_sections="",
+        key_points=_to_csv(meta.get("key_points")),
+        keywords=_to_csv(meta.get("keywords")),
+        key_phrases=_to_csv(meta.get("key_phrases")),
         file_url=file_url,
         ingest_status="success",
-        rsc_reference=(
-            legislation_number
-            if re.search(r"\bR\.?S\.?C\.?\b", legislation_number, re.IGNORECASE)
-            else ""
-        ),
         jurisdiction_level="federal" if is_federal else "provincial",
         province="" if is_federal else jurisdiction,
     )
@@ -1161,7 +1152,7 @@ def _save_legislation_metadata(
         return row.id
 
 
-def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcome:
+def ingest_factsheet(document: ExtractedDocument, sheet_name=None) -> IngestOutcome:
     """
     Ingests a Canadian legislation document using recursive chunking with highlight
     metadata. All chunks go to the single Canada collection with doc_type="Factsheet".
@@ -1193,7 +1184,7 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
             detail=detail,
         )
 
-    element_chunks = build_legislation_chunks(document)
+    element_chunks = build_factsheet_chunks(document)
     if not element_chunks:
         return IngestOutcome(status="skipped", file_name=file_name, reason="no_chunks")
 
@@ -1221,12 +1212,12 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
         )
         meta = _parse_json_response(resp.text or "")
     except Exception as e:
-        logging.warning(f"Legislation metadata extraction failed for {file_name}: {e}")
-        meta = {"legislation_name": law_name or "Unknown Factsheet"}
+        logging.warning(f"Factsheet metadata extraction failed for {file_name}: {e}")
+        meta = {"title": sheet_name or "Unknown Factsheet"}
 
-    legislation_name = meta.get("legislation_name") or law_name or "Unknown Factsheet"
-    legislation_number = meta.get("legislation_number", "")
-    full_legislation_number = meta.get("full_legislation_number", "")
+    title = meta.get("title") or sheet_name or "Unknown Factsheet"
+    document_number = meta.get("document_number", "")
+    full_document_id = meta.get("full_document_id", "")
 
     file_url = store_pdf(file_path, file_name)
     if file_url is None:
@@ -1255,7 +1246,7 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
             detail=str(e),
         )
 
-    db_id = _save_legislation_metadata(
+    db_id = _save_factsheet_metadata(
         file_hash=file_hash,
         file_name=file_name,
         file_url=file_url,
@@ -1279,13 +1270,13 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
                     "doc_type": "Factsheet",
                     "jurisdiction": Config.CA_JURISDICTION,
                     "jurisdiction_key": Config.CA_JURISDICTION_KEY,
-                    "doc_name": legislation_name,
+                    "doc_name": title,
                     "file_name": file_name,
                     "parent_id": parent_id,
                     "chunk_index": i,
-                    "legislation_number": legislation_number,
-                    "full_legislation_number": full_legislation_number,
-                    "legislation_cap_type": meta.get("legislation_cap_type", ""),
+                    "document_number": document_number,
+                    "full_document_id": full_document_id,
+                    "document_subtype": meta.get("document_subtype", ""),
                     "file_url": file_url,
                     "source_type": document.source_type,
                     "highlights": chunk.highlights,
@@ -1302,7 +1293,7 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
     ingest_latency_ms = (time.perf_counter() - ingest_start) * 1000
     logging.info(
         "Successfully ingested legislation: %s with %s chunks.",
-        legislation_name,
+        title,
         len(points),
     )
     logging.info(
@@ -1316,15 +1307,15 @@ def ingest_factsheet(document: ExtractedDocument, law_name=None) -> IngestOutcom
 def main():
     init_db()
     _ensure_qdrant_collection()
-    if not os.path.isdir(Config.CA_LEGISLATION_INPUT_FOLDER):
-        logging.error(f"Legislation input folder not found: {Config.CA_LEGISLATION_INPUT_FOLDER}")
+    if not os.path.isdir(Config.CA_FACTSHEET_INPUT_FOLDER):
+        logging.error(f"Factsheet input folder not found: {Config.CA_FACTSHEET_INPUT_FOLDER}")
         return
 
-    checkpoint = CheckpointStore(Config.CA_LEGIS_CHECKPOINT_FILE)
+    checkpoint = CheckpointStore(Config.CA_FACTSHEETS_CHECKPOINT_FILE)
     checkpoint.load()
     stats: Counter = Counter()
 
-    pdf_paths, docx_paths = list_ingest_files(Config.CA_LEGISLATION_INPUT_FOLDER)
+    pdf_paths, docx_paths = list_ingest_files(Config.CA_FACTSHEET_INPUT_FOLDER)
     pending_pdf_paths: list[str] = []
     pending_hashes: set[str] = set()
 
@@ -1355,7 +1346,7 @@ def main():
         pending_pdf_paths.append(file_path)
 
     documents = extract_documents_from_folder(
-        Config.CA_LEGISLATION_INPUT_FOLDER,
+        Config.CA_FACTSHEET_INPUT_FOLDER,
         pdf_paths=pending_pdf_paths,
         docx_paths=[],
     )
@@ -1410,7 +1401,7 @@ def main():
     _print_ingest_summary(
         "Legislation ingestion summary",
         dict(stats),
-        Config.CA_LEGIS_CHECKPOINT_FILE,
+        Config.CA_FACTSHEETS_CHECKPOINT_FILE,
     )
 
 
